@@ -1,6 +1,7 @@
 package dev.marvinbarretto.jimbo
 
 import java.io.OutputStreamWriter
+import java.net.CookieHandler
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
@@ -43,7 +44,22 @@ object JimboClient {
     fun postJson(path: String, jsonBody: String): Pair<Int, String> =
         sendJson("POST", path, jsonBody)
 
+    /**
+     * Native calls carry the phone key and nothing else. Capacitor's CapacitorCookies.load() installs a
+     * process-wide CookieHandler backed by the WebView's cookie store, enabled or not, so once the WebView
+     * had opened in a process every call here also sent his signed-in /m session cookie. The API reads a
+     * valid cookie before the key, so those calls landed as `via: dashboard` and the door flagged every
+     * share ("source url is sent only via phone"), 19 to 30 Nov 2026 (jimbo
+     * docs/checks/2026-11-30-shares-sent-with-the-webview-cookie.md). Nothing native uses that handler
+     * (CapacitorHttp is off), so it is dropped before each connection opens, which is when Android's
+     * HttpURLConnection copies the default.
+     */
+    internal fun dropWebViewCookies() {
+        if (CookieHandler.getDefault() != null) CookieHandler.setDefault(null)
+    }
+
     private fun sendJson(method: String, path: String, jsonBody: String?): Pair<Int, String> {
+        dropWebViewCookies()
         val endpoint = "${BuildConfig.JIMBO_API_URL}$path"
         android.util.Log.d("JimboSync", "$method $endpoint (${jsonBody?.length ?: 0} bytes)")
         val url = URL(endpoint)
