@@ -22,6 +22,8 @@ class JimboApplication : Application() {
         // job across app updates, so cancel the one an older build saved.
         androidx.work.WorkManager.getInstance(this).cancelUniqueWork("jimbo_food_nudge")
         dev.marvinbarretto.jimbo.proposals.ProposalsWorker.schedule(this)
+        NotificationChannels.ensureCreated(this)
+        dev.marvinbarretto.jimbo.push.PushRegistration.start(this)
 
         // Play Services activity recognition + location registrations don't survive
         // process death. Re-register on every cold start if permissions are already granted.

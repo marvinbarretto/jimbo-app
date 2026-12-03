@@ -165,6 +165,15 @@
             android:name=".sleepask.SleepAskReceiver"
             android:exported="false" />
 
+        <!-- FCM data messages (push/). Idle until a build has google-services.json. -->
+        <service
+            android:name=".push.JimboMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".walk.WalkSessionService"
             android:exported="false"

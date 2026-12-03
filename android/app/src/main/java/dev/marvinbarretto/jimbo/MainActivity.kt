@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.WebViewListener
+import java.time.Instant
 import dev.marvinbarretto.jimbo.plugins.ActivityContextPlugin
 import dev.marvinbarretto.jimbo.plugins.AuthPlugin
 import dev.marvinbarretto.jimbo.place.GeofenceReceiver
@@ -20,6 +21,9 @@ import dev.marvinbarretto.jimbo.plugins.LocationContextPlugin
 import dev.marvinbarretto.jimbo.plugins.NotificationTriggerPlugin
 import dev.marvinbarretto.jimbo.plugins.TelemetryPlugin
 import dev.marvinbarretto.jimbo.plugins.UsageSlicePlugin
+import dev.marvinbarretto.jimbo.push.JimboMessagingService
+import dev.marvinbarretto.jimbo.push.PushEvents
+import dev.marvinbarretto.jimbo.telemetry.PushCollector
 import dev.marvinbarretto.jimbo.walk.WalkNotifications
 import dev.marvinbarretto.jimbo.widgets.WidgetLinks
 
@@ -81,6 +85,7 @@ class MainActivity : BridgeActivity() {
         val widgetPath = intent?.getStringExtra(WidgetLinks.EXTRA_PATH)
         val tab = intent?.getStringExtra(NotificationTriggerReceiver.EXTRA_TAB)
         if (widgetPath == null && tab == null) return
+        recordPushTap(intent, widgetPath)
         intent.removeExtra(WidgetLinks.EXTRA_PATH)
         intent.removeExtra(NotificationTriggerReceiver.EXTRA_TAB)
         val path = when {
@@ -100,6 +105,16 @@ class MainActivity : BridgeActivity() {
             return
         }
         navigateTo(path)
+    }
+
+    /** A tapped push (push/) is counted once: the extra is removed as it is read. */
+    private fun recordPushTap(intent: Intent, path: String?) {
+        val messageId = intent.getStringExtra(JimboMessagingService.EXTRA_MESSAGE_ID) ?: return
+        intent.removeExtra(JimboMessagingService.EXTRA_MESSAGE_ID)
+        val safePath = WidgetLinks.sanitize(path) ?: return
+        val event = PushCollector.tap(messageId, safePath, Instant.now())
+        val app = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) { PushEvents.record(app, event) }
     }
 
     private fun navigateTo(path: String) {

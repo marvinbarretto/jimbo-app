@@ -23,6 +23,7 @@ The WebView loads the dashboard's phone-first Angular `/m` shell; the gym Next.j
 | Usage Stats | Foreground app usage | System Settings → Special access |
 | Notifications | Notification post events (package + category) | System Settings → Notification Listener |
 | Media | Music / podcast session starts and stops | Shares the notification listener grant |
+| Push | Message received (with lag), tap, token registration; never the title | Notification permission |
 
 Defaults to off in `collector_settings`; enable as each grant lands.
 
@@ -34,6 +35,8 @@ Defaults to off in `collector_settings`; enable as each grant lands.
    jimbo.api.url=https://your-jimbo-api
    jimbo.device.id=this-phone-id     # optional, defaults to pixel-marvin
    ```
+
+   For push, put the Firebase project's `google-services.json` in `android/app/` (gitignored; the repo is public). Without it the app builds and runs, and skips push with a log line (`adb logcat -s JimboPush`).
 
 2. Build and install:
 

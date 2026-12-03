@@ -26,7 +26,8 @@ class TelemetryStore(private val context: Context) {
             WalkCollector(),
             BatteryUsageCollector(context),
             SleepCollector(),
-            JimboCollector()
+            JimboCollector(),
+            PushCollector()
         )
     )
 

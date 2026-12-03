@@ -17,6 +17,7 @@ object NotificationChannels {
     const val WALK = "walk"
     const val SLEEP = "sleep"
     const val JIMBO_PROPOSALS = "jimbo_proposals"
+    const val BORIS = "boris"
 
     fun ensureCreated(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -27,6 +28,8 @@ object NotificationChannels {
                 NotificationChannel(GYM, "Gym", NotificationManager.IMPORTANCE_DEFAULT),
                 // What Jimbo would do, to mark right/wrong (proposals/): normal importance, he wants to see them.
                 NotificationChannel(JIMBO_PROPOSALS, "Jimbo proposals", NotificationManager.IMPORTANCE_DEFAULT),
+                // Pushed work updates (push/).
+                NotificationChannel(BORIS, "Boris", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(PLACES, "Places", NotificationManager.IMPORTANCE_DEFAULT),
                 // The morning "were you asleep?" question (sleep-metric, SM-7959).
                 NotificationChannel(SLEEP, "Sleep question", NotificationManager.IMPORTANCE_DEFAULT),
