@@ -40,4 +40,12 @@ class PushRegistrationTest {
     @Test fun `a network failure is retried`() {
         assertEquals(ListenableWorker.Result.retry(), register { _, _ -> throw IOException("offline") })
     }
+
+    @Test fun `a token fetch that throws asks for a retry, not a crash`() {
+        assertEquals(null, PushRegistration.fetchToken { throw IOException("FIS_AUTH_ERROR") })
+    }
+
+    @Test fun `a token fetch that answers passes the token on`() {
+        assertEquals(token, PushRegistration.fetchToken { token })
+    }
 }
