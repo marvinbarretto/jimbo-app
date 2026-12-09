@@ -2,12 +2,15 @@ package dev.marvinbarretto.jimbo
 
 import android.app.NotificationManager
 import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.PlaybackState
 import android.media.session.MediaSessionManager
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import dev.marvinbarretto.jimbo.data.StepsDatabase
+import dev.marvinbarretto.jimbo.telemetry.NowPlayingGate
 import dev.marvinbarretto.jimbo.telemetry.RawEvent
 import dev.marvinbarretto.jimbo.telemetry.toEntity
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +52,62 @@ class NotificationCollectorService : NotificationListenerService() {
     // restarts within MEDIA_SESSION_DEBOUNCE_MS (track skip suppression).
     private val pendingSessionEnded = ConcurrentHashMap<String, Job>()
 
+    // What each package last reported playing. session_started reads the title the instant
+    // a session opens, before Audible or Spotify has set it, so titles come from the
+    // metadata callbacks below instead (one `media.now_playing` per new title).
+    private val nowPlayingGate = NowPlayingGate()
+    private val metadataWatchers = ConcurrentHashMap<String, Pair<MediaController, MediaController.Callback>>()
+
+    private fun watchMetadata(controllers: List<MediaController>?) {
+        val live = controllers.orEmpty().associateBy { it.packageName }
+        metadataWatchers.keys.filter { it !in live }.forEach { pkg ->
+            metadataWatchers.remove(pkg)?.let { (controller, callback) -> controller.unregisterCallback(callback) }
+        }
+        live.forEach { (pkg, controller) ->
+            if (metadataWatchers.containsKey(pkg)) return@forEach
+            val callback = object : MediaController.Callback() {
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    recordNowPlaying(pkg, controller, metadata)
+                }
+            }
+            metadataWatchers[pkg] = controller to callback
+            controller.registerCallback(callback)
+            // A session that already has a title when we first see it never fires a change.
+            recordNowPlaying(pkg, controller, controller.metadata)
+        }
+    }
+
+    private fun recordNowPlaying(pkg: String, controller: MediaController, meta: MediaMetadata?) {
+        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+        if (!nowPlayingGate.shouldRecord(pkg, title, artist, album)) return
+        val state = controller.playbackState
+        scope.launch {
+            val database = StepsDatabase.getInstance(applicationContext)
+            val enabled = database.collectorSettingDao().isEnabled(MEDIA_COLLECTOR_ID) ?: false
+            if (!enabled) return@launch
+            val event = RawEvent(
+                collector = MEDIA_COLLECTOR_ID,
+                type = "media.now_playing",
+                ts = Instant.now(),
+                payload = mapOf(
+                    "pkg" to pkg,
+                    "title" to title,
+                    "artist" to artist,
+                    "album" to album,
+                    "duration_ms" to meta?.getLong(MediaMetadata.METADATA_KEY_DURATION),
+                    "position_ms" to state?.position,
+                    "playing" to (state?.state == PlaybackState.STATE_PLAYING)
+                )
+            )
+            database.eventDao().insertAll(listOf(event.toEntity()))
+            Log.d(TAG, "Recorded media.now_playing from $pkg")
+        }
+    }
+
     private val mediaSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+        watchMetadata(controllers)
         val newSessions = controllers?.map { it.packageName }?.toSet() ?: emptySet()
         val started = newSessions - activeMediaSessions
         val ended = activeMediaSessions - newSessions
@@ -100,6 +158,7 @@ class NotificationCollectorService : NotificationListenerService() {
             val job = scope.launch {
                 delay(MEDIA_SESSION_DEBOUNCE_MS)
                 pendingSessionEnded.remove(pkg)
+                nowPlayingGate.forget(pkg)
                 val database = StepsDatabase.getInstance(applicationContext)
                 val enabled = database.collectorSettingDao().isEnabled(MEDIA_COLLECTOR_ID) ?: false
                 if (!enabled) return@launch
@@ -122,8 +181,9 @@ class NotificationCollectorService : NotificationListenerService() {
         // Without this, all sessions active at bind time would fire as "started".
         val msm = getSystemService(MediaSessionManager::class.java) ?: return
         val componentName = android.content.ComponentName(this, NotificationCollectorService::class.java)
-        activeMediaSessions = msm.getActiveSessions(componentName)
-            .map { it.packageName }.toSet()
+        val current = msm.getActiveSessions(componentName)
+        activeMediaSessions = current.map { it.packageName }.toSet()
+        watchMetadata(current)
         msm.addOnActiveSessionsChangedListener(mediaSessionsListener, componentName)
     }
 
@@ -131,6 +191,8 @@ class NotificationCollectorService : NotificationListenerService() {
         super.onListenerDisconnected()
         getSystemService(MediaSessionManager::class.java)
             ?.removeOnActiveSessionsChangedListener(mediaSessionsListener)
+        metadataWatchers.values.forEach { (controller, callback) -> controller.unregisterCallback(callback) }
+        metadataWatchers.clear()
         pendingSessionEnded.values.forEach { it.cancel() }
         pendingSessionEnded.clear()
         activeMediaSessions = emptySet()
