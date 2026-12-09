@@ -30,3 +30,6 @@ class NowPlayingGate {
         last.remove(pkg)
     }
 }
+
+/** The first of [values] that has text in it, or null. */
+fun firstNonBlank(vararg values: String?): String? = values.firstOrNull { !it.isNullOrBlank() }

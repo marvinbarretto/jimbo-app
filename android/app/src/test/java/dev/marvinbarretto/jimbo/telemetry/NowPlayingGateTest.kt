@@ -1,6 +1,8 @@
 package dev.marvinbarretto.jimbo.telemetry
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,5 +36,10 @@ class NowPlayingGateTest {
         gate.shouldRecord("com.audible.application", "Chapter 1", "A", "Book")
         gate.forget("com.audible.application")
         assertTrue(gate.shouldRecord("com.audible.application", "Chapter 1", "A", "Book"))
+    }
+
+    @Test fun firstNonBlankSkipsEmptyAndBlankValues() {
+        assertEquals("The Sympathizer", firstNonBlank(null, "", "  ", "The Sympathizer", "other"))
+        assertNull(firstNonBlank(null, " "))
     }
 }

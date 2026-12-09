@@ -11,6 +11,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import dev.marvinbarretto.jimbo.data.StepsDatabase
 import dev.marvinbarretto.jimbo.telemetry.NowPlayingGate
+import dev.marvinbarretto.jimbo.telemetry.firstNonBlank
 import dev.marvinbarretto.jimbo.telemetry.RawEvent
 import dev.marvinbarretto.jimbo.telemetry.toEntity
 import kotlinx.coroutines.CoroutineScope
@@ -78,9 +79,11 @@ class NotificationCollectorService : NotificationListenerService() {
     }
 
     private fun recordNowPlaying(pkg: String, controller: MediaController, meta: MediaMetadata?) {
-        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-        val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+        // Audible fills the display fields (title = book, subtitle = chapter, description = author)
+        // and leaves the plain ones empty; Spotify fills the plain ones. Take the first non-blank.
+        val title = firstNonBlank(meta?.getString(MediaMetadata.METADATA_KEY_TITLE), meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))
+        val artist = firstNonBlank(meta?.getString(MediaMetadata.METADATA_KEY_ARTIST), meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION))
+        val album = firstNonBlank(meta?.getString(MediaMetadata.METADATA_KEY_ALBUM), meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))
         if (!nowPlayingGate.shouldRecord(pkg, title, artist, album)) return
         val state = controller.playbackState
         scope.launch {
