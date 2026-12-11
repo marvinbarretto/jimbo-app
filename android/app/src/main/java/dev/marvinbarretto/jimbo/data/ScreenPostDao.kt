@@ -36,4 +36,16 @@ interface ScreenPostDao {
 
     @Query("SELECT COUNT(*) FROM screen_posts")
     suspend fun pendingCount(): Int
+
+    /** Rows about to be dropped by [dropExhausted], so their image files can go too. */
+    @Query("SELECT * FROM screen_posts WHERE attempts >= :maxAttempts")
+    suspend fun exhausted(maxAttempts: Int): List<ScreenPostEntity>
+
+    /** Whether this post already has a screenshot queued (a sent one has left the table). */
+    @Query("SELECT COUNT(*) FROM screen_posts WHERE contentHash = :hash AND screenshotPath IS NOT NULL")
+    suspend fun hasScreenshot(hash: String): Int
+
+    /** Give a queued text-only row its screenshot. Returns 0 when there was no such row. */
+    @Query("UPDATE screen_posts SET screenshotPath = :path WHERE contentHash = :hash AND screenshotPath IS NULL")
+    suspend fun attachScreenshot(hash: String, path: String): Int
 }

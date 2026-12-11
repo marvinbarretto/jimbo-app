@@ -9,12 +9,15 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import android.util.Base64
 import dev.marvinbarretto.jimbo.data.ScreenPostEntity
 import dev.marvinbarretto.jimbo.data.StepsDatabase
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * ScreenSyncWorker — drains the harvested-post queue to LocalShout.
@@ -34,6 +37,18 @@ import java.util.concurrent.TimeUnit
  * offline, 500, timeout — increments `attempts` and leaves them queued, because
  * deleting on failure loses captures that can never be re-harvested: the post
  * has scrolled away and there is no URL to fetch it back from.
+ *
+ * SCREENSHOTS (LOC-6703)
+ * A row may point at a JPEG file. A batch carries at most [MAX_IMAGES_PER_BATCH] of
+ * them, read and base64-encoded only while the batch is built. A batch with images
+ * counts as sent only when the answer says how many images it stored
+ * (`images_stored`): a server without image support would drop the field, answer
+ * 200, and the image would be lost with its row. Image files are deleted with their rows.
+ *
+ * ALLOWLIST AT SEND TIME TOO
+ * The service filters before queueing; this is the second check, for rows queued
+ * under an older, longer list. A row whose handle is no longer allowed is deleted
+ * unsent. With no list at all, nothing is sent.
  */
 class ScreenSyncWorker(
     context: Context,
@@ -48,21 +63,48 @@ class ScreenSyncWorker(
 
         val dao = StepsDatabase.getInstance(applicationContext).screenPostDao()
 
+        val exhausted = dao.exhausted(MAX_ATTEMPTS)
+        exhausted.forEach { deleteImage(it) }
         val dropped = dao.dropExhausted(MAX_ATTEMPTS)
         if (dropped > 0) {
             // Visible drops, never silent — the house rule for anything bounded.
             Log.w(TAG, "dropped $dropped post(s) after $MAX_ATTEMPTS failed attempts")
         }
 
-        val batch = dao.pendingBatch(BATCH_SIZE)
-        if (batch.isEmpty()) return Result.success()
+        val allowlist = ScreenAllowlistStore.load(applicationContext)
+        if (allowlist.size == 0) {
+            Log.d(TAG, "no allowlist yet; nothing sent")
+            return Result.success()
+        }
 
-        val (status, body) = LocalShoutClient.postScreenBatch(buildPayload(batch, dropped))
+        val queued = dao.pendingBatch(BATCH_SIZE)
+        val (allowed, refused) = queued.partition { allowlist.allows(it.handle) }
+        if (refused.isNotEmpty()) {
+            refused.forEach { deleteImage(it) }
+            dao.deleteSent(refused.map { it.contentHash })
+            Log.w(TAG, "deleted ${refused.size} queued post(s) no longer on the allowlist, unsent")
+        }
+
+        val batch = takeWithImageCap(allowed, MAX_IMAGES_PER_BATCH)
+        if (batch.isEmpty()) return Result.success()
+        val imageCount = batch.count { it.screenshotPath != null }
+
+        val (status, body) = LocalShoutClient.postScreenBatch(
+            buildPayload(batch, dropped + screenshotDrops.getAndSet(0))
+        )
+        val imagesConfirmed = imageCount == 0 || runCatching { JSONObject(body).has("images_stored") }.getOrDefault(false)
 
         return when {
+            status in 200..299 && !imagesConfirmed -> {
+                dao.incrementAttempts(batch.map { it.contentHash })
+                Log.e(TAG, "server took the batch but did not confirm its $imageCount image(s); kept for retry → $body")
+                Result.retry()
+            }
+
             status in 200..299 -> {
+                batch.forEach { deleteImage(it) }
                 dao.deleteSent(batch.map { it.contentHash })
-                Log.i(TAG, "synced ${batch.size} post(s) → $body")
+                Log.i(TAG, "synced ${batch.size} post(s), $imageCount image(s) → $body")
                 // More may be queued than one batch holds; ask to run again soon.
                 if (dao.pendingCount() > 0) Result.retry() else Result.success()
             }
@@ -100,6 +142,7 @@ class ScreenSyncWorker(
                     put("alt_text", post.altText ?: JSONObject.NULL)
                     put("location_name", post.locationName ?: JSONObject.NULL)
                     put("posted_at_label", post.postedAtLabel ?: JSONObject.NULL)
+                    put("screenshot_b64", readImageBase64(post) ?: JSONObject.NULL)
                 }
             )
         }
@@ -111,13 +154,62 @@ class ScreenSyncWorker(
         }.toString()
     }
 
+    /** A missing file sends the record text-only rather than failing the batch. */
+    private fun readImageBase64(post: ScreenPostEntity): String? {
+        val path = post.screenshotPath ?: return null
+        return try {
+            Base64.encodeToString(File(path).readBytes(), Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.w(TAG, "image for ${post.contentHash} unreadable (${e.message}); sending text only")
+            null
+        }
+    }
+
+    private fun deleteImage(post: ScreenPostEntity) {
+        post.screenshotPath?.let { File(it).delete() }
+    }
+
     companion object {
         private const val TAG = "JimboScreen"
         private const val WORK_NAME = "screen_sync"
+        private const val WORK_NAME_NOW = "screen_sync_now"
 
         /** Matches the server schema's `records` ceiling. */
         private const val BATCH_SIZE = 50
         private const val MAX_ATTEMPTS = 5
+
+        /**
+         * Five ~400 KB JPEGs base64 to under 3 MB: one POST stays far below Cloud
+         * Run's 32 MiB request limit and survives a weak mobile signal.
+         */
+        internal const val MAX_IMAGES_PER_BATCH = 5
+
+        /** Screenshots the service's throttle refused, reported with the next batch. */
+        val screenshotDrops = AtomicInteger(0)
+
+        /**
+         * Oldest-first prefix of [rows] holding at most [maxImages] rows with an image;
+         * text rows after the cap still ride along. Pure, so it is unit-tested.
+         */
+        internal fun takeWithImageCap(rows: List<ScreenPostEntity>, maxImages: Int): List<ScreenPostEntity> {
+            var images = 0
+            return rows.filter { row ->
+                if (row.screenshotPath == null) true
+                else if (images < maxImages) { images++; true } else false
+            }
+        }
+
+        /** Send soon after a screenshot, rather than waiting up to 15 minutes. */
+        fun syncSoon(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                WORK_NAME_NOW,
+                androidx.work.ExistingWorkPolicy.KEEP,
+                androidx.work.OneTimeWorkRequestBuilder<ScreenSyncWorker>()
+                    .setInitialDelay(2, TimeUnit.MINUTES)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build(),
+            )
+        }
 
         /**
          * 15 minutes is WorkManager's minimum periodic interval — the OS refuses

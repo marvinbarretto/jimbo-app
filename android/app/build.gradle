@@ -46,9 +46,11 @@ android {
         buildConfigField "String", "JIMBO_WALK_SPOTS", "\"${localProps.getProperty('jimbo.walk.spots', '').replaceAll('["\\\\]', '')}\""
         // LocalShout screen-capture ingest. Blank by default: ScreenSyncWorker
         // no-ops when unset, so a build without these still runs — it just never
-        // sends. Set localshout.ingest.url / localshout.screen.key to enable.
+        // sends. The URL lives in local.properties (localshout.ingest.url); the key,
+        // like the phone key, comes from 1Password via phone.env under op run
+        // (LOCALSHOUT_SCREEN_KEY), with local.properties as a fallback for a lab build.
         buildConfigField "String", "LOCALSHOUT_INGEST_URL", "\"${localProps.getProperty('localshout.ingest.url', '')}\""
-        buildConfigField "String", "LOCALSHOUT_SCREEN_KEY", "\"${localProps.getProperty('localshout.screen.key', '')}\""
+        buildConfigField "String", "LOCALSHOUT_SCREEN_KEY", "\"${System.getenv('LOCALSHOUT_SCREEN_KEY') ?: localProps.getProperty('localshout.screen.key', '')}\""
     }
     testOptions {
         // Robolectric (push/JimboMessagingServiceTest) reads the merged manifest and resources.

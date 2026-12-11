@@ -59,5 +59,18 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+/**
+ * 6 → 7: screenshots for the Instagram lane, and only allowlisted accounts (LOC-6703).
+ * Adds `screenshotPath`. Also empties `screen_posts`: rows queued before the allowlist
+ * existed may be friends' posts, and the allowlist is what keeps those off the server.
+ * The queue holds nothing else and refills from the next scroll.
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `screen_posts` ADD COLUMN `screenshotPath` TEXT")
+        db.execSQL("DELETE FROM `screen_posts`")
+    }
+}
+
 /** Every migration, in order. Add new ones here as the schema grows. */
-val ALL_MIGRATIONS = arrayOf(MIGRATION_4_5, MIGRATION_5_6)
+val ALL_MIGRATIONS = arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)

@@ -41,6 +41,15 @@ internal class AccessibilityNodeView(
     override val childCount: Int
         get() = node.childCount
 
+    override val bounds: NodeBounds?
+        get() = try {
+            val r = android.graphics.Rect()
+            node.getBoundsInScreen(r)
+            NodeBounds(r.left, r.top, r.right, r.bottom)
+        } catch (_: Exception) {
+            null
+        }
+
     /**
      * Each read is an IPC hop into Instagram's process, and the view may have been
      * recycled since the parent was read — both surface as an exception or a null.

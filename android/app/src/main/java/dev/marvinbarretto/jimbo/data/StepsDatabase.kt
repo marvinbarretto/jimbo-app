@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         GymSessionPushEntity::class,
         ScreenPostEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class StepsDatabase : RoomDatabase() {

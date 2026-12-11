@@ -37,6 +37,19 @@ internal interface NodeView {
     val isClickable: Boolean
     val childCount: Int
     fun child(index: Int): NodeView?
+
+    /**
+     * Where the node sits on screen, in pixels. Defaults to null so test fixtures
+     * that do not care about layout need not invent coordinates. The screenshot
+     * crop (LOC-6703) is the only reader.
+     */
+    val bounds: NodeBounds? get() = null
+}
+
+/** A node's on-screen rectangle — `android.graphics.Rect` without the Android import. */
+internal data class NodeBounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
 }
 
 /**

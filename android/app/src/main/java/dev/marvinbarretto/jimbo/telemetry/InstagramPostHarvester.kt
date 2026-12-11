@@ -76,6 +76,12 @@ internal data class HarvestedPost(
     val postedAtLabel: String?,
     /** Idempotency key → shortcode `screen-<hash>` server-side. */
     val contentHash: String,
+    /**
+     * On-screen rectangle of the node whose description named this post. For a
+     * feed post that is the media block; the screenshot is cropped to it, so
+     * nothing around the post (likes, comments, the next account) is kept.
+     */
+    val bounds: NodeBounds? = null,
 )
 
 // "handle posted a photo in Some Place on 6 days ago" / "handle posted a video 25 May"
@@ -130,6 +136,7 @@ internal fun harvestPosts(root: NodeView?, expectedPackage: String = INSTAGRAM_P
                 handle = story.groupValues[1],
                 kind = PostKind.STORY,
                 dateLabel = story.groupValues[2],
+                bounds = node.bounds,
             ).also { it.altText = pendingAlt.also { _ -> pendingAlt = null } }
             continue
         }
@@ -141,6 +148,7 @@ internal fun harvestPosts(root: NodeView?, expectedPackage: String = INSTAGRAM_P
                 kind = mediaWordToKind(feed.groupValues[2]),
                 dateLabel = feed.groupValues[4],
                 locationName = feed.groupValues[3].ifBlank { null },
+                bounds = node.bounds,
             ).also { it.altText = pendingAlt.also { _ -> pendingAlt = null } }
             continue
         }
@@ -184,6 +192,7 @@ private class PostBuilder(
     val kind: PostKind,
     val dateLabel: String,
     val locationName: String? = null,
+    val bounds: NodeBounds? = null,
 ) {
     var caption: String? = null
         private set
@@ -209,6 +218,7 @@ private class PostBuilder(
         // post with the caption collapsed or expanded depending on scroll position,
         // and hashing it would make one post look like two.
         contentHash = contentHash(handle, kind.wireValue(), dateLabel),
+        bounds = bounds,
     )
 }
 

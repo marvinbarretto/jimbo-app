@@ -35,6 +35,13 @@ data class ScreenPostEntity(
     val locationName: String?,
     /** Date exactly as Instagram showed it; resolved to a timestamp server-side. */
     val postedAtLabel: String?,
+    /**
+     * Absolute path of this post's JPEG in app-private storage, or null for a
+     * text-only record (LOC-6703). The bytes live in a file, not in the row: a
+     * `SELECT *` over a batch of ~400 KB blobs would overflow SQLite's 2 MB cursor
+     * window. The file is deleted once the server confirms the record.
+     */
+    val screenshotPath: String? = null,
     val attempts: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
 )
