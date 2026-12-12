@@ -95,9 +95,17 @@ class ScreenCapturePolicyTest {
     }
 
     @Test
-    fun `skips a post already imaged`() {
-        val story = post("samsbarwatford", kind = PostKind.STORY)
-        assertNull(chooseScreenshotTarget(listOf(story), allowlist, screenWidth) { it == story.contentHash })
+    fun `skips a feed post already imaged`() {
+        val stub = post("samsbarwatford", caption = "Introducing", truncated = true)
+        assertNull(chooseScreenshotTarget(listOf(stub), allowlist, screenWidth) { it == stub.contentHash })
+    }
+
+    @Test
+    fun `offers a story again after one frame from the same hour was imaged`() {
+        // Every frame posted in one hour shares the text hash; the pixels tell them apart.
+        val story = post("samsbarwatford", kind = PostKind.STORY, label = "13 hours ago")
+        val target = chooseScreenshotTarget(listOf(story), allowlist, screenWidth) { it == story.contentHash }
+        assertEquals(story, target?.post)
     }
 
     @Test
@@ -115,6 +123,15 @@ class ScreenCapturePolicyTest {
         assertEquals(1, throttle.drainDropped())
         assertEquals(0, throttle.drainDropped())
         assertTrue(throttle.tryAcquire(1_005))
+    }
+
+    @Test
+    fun `a discarded screenshot gives its slot back`() {
+        val throttle = ScreenshotThrottle(maxPerHour = 1, windowMs = 1_000)
+        assertTrue(throttle.tryAcquire(0))
+        throttle.refund()
+        assertTrue(throttle.tryAcquire(10))
+        assertFalse(throttle.tryAcquire(20))
     }
 
     @Test

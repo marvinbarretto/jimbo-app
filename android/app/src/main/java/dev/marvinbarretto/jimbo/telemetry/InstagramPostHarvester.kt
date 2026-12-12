@@ -92,6 +92,12 @@ private val FEED_CONTAINER = Regex(
 // "thefalteringfullback's story, 31 minutes ago"
 private val STORY_CONTAINER = Regex("""^([A-Za-z0-9_.]+)'s story, (.+)$""")
 
+// The stories tray on the home feed labels each avatar with its place in the tray:
+// "emptychairsuk's story, 3 of 27, Unseen." That is a button, not an open story —
+// no date, no content — so it is not harvested (12 Dec 2026: tray avatars became
+// empty rows on the server, and kept the open-story screenshot from firing).
+private val TRAY_POSITION = Regex("""^\d+ of \d+\b""")
+
 /** Instagram's alt text always opens with one of these. Chrome descriptions do not. */
 private val ALT_TEXT_PREFIXES = listOf(
     "May be an image of",
@@ -131,6 +137,7 @@ internal fun harvestPosts(root: NodeView?, expectedPackage: String = INSTAGRAM_P
         val desc = node.contentDescription?.trim()
 
         val story = desc?.let { STORY_CONTAINER.matchEntire(it) }
+        if (story != null && TRAY_POSITION.containsMatchIn(story.groupValues[2])) continue
         if (story != null) {
             posts += PostBuilder(
                 handle = story.groupValues[1],

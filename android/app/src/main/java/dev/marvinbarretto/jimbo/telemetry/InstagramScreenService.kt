@@ -193,7 +193,10 @@ class InstagramScreenService : AccessibilityService() {
             )
             if (kept.isEmpty()) return@launch
 
-            enqueue(kept)
+            // A story's text row carries nothing (no caption in the viewer, and its
+            // date is relative) unless Instagram gave it alt text; its screenshot
+            // row is the payload. Queuing both left an empty twin per frame.
+            enqueue(kept.filter { it.kind != PostKind.STORY || it.altText != null })
             kept.forEach { post ->
                 Log.d(
                     TAG,
@@ -237,13 +240,15 @@ class InstagramScreenService : AccessibilityService() {
                     }
                     if (bitmap == null) {
                         capturing = false
+                        throttle.refund()
                         Log.w(TAG, "screenshot came back empty")
                         return
                     }
                     scope.launch {
                         try {
-                            storeScreenshot(bitmap, target, windowBounds)
+                            if (!storeScreenshot(bitmap, target, windowBounds)) throttle.refund()
                         } catch (e: Exception) {
+                            throttle.refund()
                             Log.w(TAG, "screenshot not stored: ${e.message}")
                         } finally {
                             bitmap.recycle()
@@ -254,11 +259,13 @@ class InstagramScreenService : AccessibilityService() {
 
                 override fun onFailure(errorCode: Int) {
                     capturing = false
+                    throttle.refund()
                     Log.w(TAG, "screenshot refused by the OS (code $errorCode)")
                 }
             })
         } catch (e: Exception) {
             capturing = false
+            throttle.refund()
             Log.w(TAG, "screenshot call failed: ${e.message}")
         }
     }
@@ -268,14 +275,15 @@ class InstagramScreenService : AccessibilityService() {
      * if Instagram is no longer in front or the post has gone, the image is thrown
      * away — it might show something else.
      */
-    private suspend fun storeScreenshot(full: Bitmap, target: ScreenshotTarget, windowBounds: NodeBounds) {
+    /** True when an image was kept; false when it was thrown away (its budget slot is refunded). */
+    private suspend fun storeScreenshot(full: Bitmap, target: ScreenshotTarget, windowBounds: NodeBounds): Boolean {
         val again = try { rootInActiveWindow } catch (_: Exception) { null }
         val stillThere = again != null &&
             again.packageName?.toString() == INSTAGRAM_PACKAGE &&
             harvestPosts(AccessibilityNodeView(again)).any { it.contentHash == target.post.contentHash }
         if (!stillThere) {
             Log.d(TAG, "screenshot discarded: @${target.post.handle} left the screen during capture")
-            return
+            return false
         }
 
         // Node bounds are screen coordinates; the window's pixels start at its own corner.
@@ -286,7 +294,7 @@ class InstagramScreenService : AccessibilityService() {
             )
             val c = clampCrop(local, full.width, full.height) ?: run {
                 Log.d(TAG, "screenshot discarded: @${target.post.handle} mostly off screen")
-                return
+                return false
             }
             Bitmap.createBitmap(full, c.left, c.top, c.width, c.height)
         } ?: full
@@ -299,8 +307,7 @@ class InstagramScreenService : AccessibilityService() {
         val hash = if (post.kind == PostKind.STORY) {
             if (recentFrames.isRepeat(post.handle, frameHash)) {
                 Log.d(TAG, "screenshot discarded: @${post.handle} story frame already imaged")
-                imaged.add(post.contentHash)
-                return
+                return false
             }
             storyFrameHash(post, frameHash)
         } else {
@@ -317,13 +324,14 @@ class InstagramScreenService : AccessibilityService() {
             if (inserted.firstOrNull() == -1L) {
                 // A row with this hash already has an image: keep that one.
                 file.delete()
-                return
+                return false
             }
         }
         imaged.add(post.contentHash)
         recentFrames.remember(post.handle, frameHash)
         Log.i(TAG, "screenshot @${post.handle} kind=${post.kind.wireValue()} ${image.width}x${image.height} ${file.length() / 1024} KB → $hash")
         ScreenSyncWorker.syncSoon(applicationContext)
+        return true
     }
 
     private fun scaleToWidth(bitmap: Bitmap, maxWidth: Int): Bitmap {

@@ -178,6 +178,22 @@ class InstagramPostHarvesterTest {
     }
 
     @Test
+    fun `skips story tray avatars, which carry a tray position instead of a date`() {
+        // 12 Dec 2026: the home feed's tray read as stories with no date or content.
+        val tree = Node(
+            children = listOf(
+                Node(contentDescription = "emptychairsuk's story, 3 of 27, Unseen."),
+                Node(contentDescription = "samsbarwatford's story, 4 of 27, Seen."),
+                Node(contentDescription = "hornswatford's story, 13 hours ago"),
+            )
+        )
+
+        val posts = harvestPosts(tree)
+
+        assertEquals(listOf("hornswatford"), posts.map { it.handle })
+    }
+
+    @Test
     fun `one settle spanning two posts yields two records`() {
         // The measured 135-node tree: a finished reel plus the top of the next post.
         val tree = Node(

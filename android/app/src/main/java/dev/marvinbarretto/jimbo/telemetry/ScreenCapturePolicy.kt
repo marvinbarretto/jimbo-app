@@ -69,7 +69,11 @@ private const val MIN_CROP_WIDTH_FRACTION = 0.5
  * - A feed post or reel: only when its caption is missing or cut short by
  *   Instagram (otherwise the text already carries it), cropped to its media block,
  *   and only if that block is plausibly the image.
- * - [alreadyImaged] skips posts whose screenshot is queued or sent.
+ * - [alreadyImaged] skips feed posts whose screenshot is queued or sent. Not
+ *   stories: a story's text identity is handle + "13 hours ago", which every
+ *   frame posted in that hour shares, so checking it imaged one frame and skipped
+ *   the rest (12 Dec 2026: Sam's Bar showed 5 frames, 3 were imaged). A story is
+ *   offered on every settle; [RecentFrames] drops a repeat after the capture.
  */
 internal fun chooseScreenshotTarget(
     posts: List<HarvestedPost>,
@@ -82,7 +86,7 @@ internal fun chooseScreenshotTarget(
 
     if (posts.any { it.kind == PostKind.STORY }) {
         val story = posts.singleOrNull() ?: return null
-        return if (alreadyImaged(story.contentHash)) null else ScreenshotTarget(story, crop = null)
+        return ScreenshotTarget(story, crop = null)
     }
 
     val candidate = posts.firstOrNull { post ->
@@ -122,6 +126,7 @@ internal class ScreenshotThrottle(
         private set
 
     /** True, and counted, when a screenshot may be taken at [nowMs]. */
+    @Synchronized
     fun tryAcquire(nowMs: Long): Boolean {
         while (taken.isNotEmpty() && nowMs - taken.first() >= windowMs) taken.removeFirst()
         if (taken.size >= maxPerHour) {
@@ -132,7 +137,18 @@ internal class ScreenshotThrottle(
         return true
     }
 
+    /**
+     * Give back the last screenshot's slot when it was thrown away (a repeat story
+     * frame, a post that left the screen): the budget counts images kept, which
+     * are what the server pays a vision call for.
+     */
+    @Synchronized
+    fun refund() {
+        taken.removeLastOrNull()
+    }
+
     /** Read and reset the overflow counter, for the next upload's `dropped_since_last`. */
+    @Synchronized
     fun drainDropped(): Int = dropped.also { dropped = 0 }
 }
 
