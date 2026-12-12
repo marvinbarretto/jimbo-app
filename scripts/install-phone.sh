@@ -38,4 +38,14 @@ adb install -r "$APK"
 # does not count). Both are development permissions only adb can grant. Idempotent.
 adb shell pm grant dev.marvinbarretto.jimbo android.permission.DUMP
 adb shell pm grant dev.marvinbarretto.jimbo android.permission.PACKAGE_USAGE_STATS
+# An update can leave the Instagram screen service bound but deaf: on 12 Dec it
+# fetched its allowlist yet received no events, and a whole scroll was lost.
+# Rebind it by switching the setting off and back to what it was.
+SERVICES="$(adb shell settings get secure enabled_accessibility_services | tr -d '\r')"
+if [[ "$SERVICES" == *InstagramScreenService* ]]; then
+  adb shell settings put secure enabled_accessibility_services '""'
+  sleep 2
+  adb shell settings put secure enabled_accessibility_services "$SERVICES"
+  echo "screen service rebound; check: adb logcat -s JimboScreen | grep connected"
+fi
 echo "installed; app/build removed. Sync logs: adb logcat -s JimboSync"
