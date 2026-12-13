@@ -27,6 +27,17 @@ private const val TAG = "HealthCollector"
 private const val AGGREGATE_SOURCE = "health_connect_aggregate"
 private const val DAILY_SOURCE = "health_connect_daily"
 private const val HEART_RATE_SOURCE = "health_connect_hr_10min"
+private const val HEART_RATE_MINUTE_SOURCE = "health_connect_hr_1min"
+
+/**
+ * The 1-minute stream (13 Dec 2026): the band samples about once a minute, and a 10-minute mean hid a brisk burst
+ * inside a slow slice, so jimbo-api's walks undercounted brisk minutes. It is its own type, `heart_rate_1min`, beside
+ * the 10-minute `heart_rate` stream, which sleep nights, the resting rate, the day chart and blocks keep reading
+ * unchanged. Same 48 h lookback, read in 12 h pieces (720 buckets a request).
+ */
+internal const val HEART_RATE_MINUTE_TYPE = "heart_rate_1min"
+internal val HEART_RATE_MINUTE_SLICE: Duration = Duration.ofMinutes(1)
+internal val HEART_RATE_MINUTE_PIECE: Duration = Duration.ofHours(12)
 
 /**
  * A band writes to Health Connect only when its app syncs, often hours after
@@ -43,8 +54,8 @@ internal val HEART_RATE_LOOKBACK: Duration = Duration.ofHours(48)
 internal val HEART_RATE_SLICE: Duration = Duration.ofMinutes(10)
 
 /** [from, to) of whole heart-rate slices ending at or before [now]: a slice still filling is left for the next run. */
-internal fun heartRateRange(now: Instant): Pair<Instant, Instant> {
-    val sliceSeconds = HEART_RATE_SLICE.seconds
+internal fun heartRateRange(now: Instant, slice: Duration = HEART_RATE_SLICE): Pair<Instant, Instant> {
+    val sliceSeconds = slice.seconds
     val to = Instant.ofEpochSecond(now.epochSecond - Math.floorMod(now.epochSecond, sliceSeconds))
     return to.minus(HEART_RATE_LOOKBACK) to to
 }
@@ -84,6 +95,7 @@ class HealthConnectCollector(
         collectExerciseSessions(client, filter, window, events)
         collectSleepSessions(client, window, events)
         collectHeartRate(client, window, events)
+        collectHeartRateMinutes(client, window, events)
 
         Log.d(TAG, "Collected ${events.size} Health Connect events")
         return events
@@ -399,6 +411,58 @@ class HealthConnectCollector(
         } catch (e: Exception) {
             Log.e(TAG, "Heart rate collection failed", e)
             events += errorEvent("heart_rate", e, window)
+        }
+    }
+
+    /** Heart rate as 1-minute slices, type [HEART_RATE_MINUTE_TYPE]: the same shape as [collectHeartRate]'s. */
+    private suspend fun collectHeartRateMinutes(
+        client: HealthConnectClient,
+        window: TimeWindow,
+        events: MutableList<RawEvent>
+    ) {
+        try {
+            val (from, to) = heartRateRange(window.end, HEART_RATE_MINUTE_SLICE)
+            var start = from
+            while (start < to) {
+                val end = minOf(start.plus(HEART_RATE_MINUTE_PIECE), to)
+                val slices = client.aggregateGroupByDuration(
+                    AggregateGroupByDurationRequest(
+                        metrics = setOf(
+                            HeartRateRecord.BPM_AVG,
+                            HeartRateRecord.BPM_MIN,
+                            HeartRateRecord.BPM_MAX,
+                            HeartRateRecord.MEASUREMENTS_COUNT
+                        ),
+                        timeRangeFilter = TimeRangeFilter.between(start, end),
+                        timeRangeSlicer = HEART_RATE_MINUTE_SLICE
+                    )
+                )
+                slices.forEach { slice ->
+                    val samples = slice.result[HeartRateRecord.MEASUREMENTS_COUNT] ?: 0L
+                    val avg = slice.result[HeartRateRecord.BPM_AVG]
+                    if (samples > 0 && avg != null) {
+                        events += RawEvent(
+                            collector = id,
+                            type = HEART_RATE_MINUTE_TYPE,
+                            ts = slice.startTime,
+                            tsEnd = slice.endTime,
+                            value = avg.toDouble(),
+                            unit = "bpm",
+                            source = HEART_RATE_MINUTE_SOURCE,
+                            payload = mapOf(
+                                "min" to slice.result[HeartRateRecord.BPM_MIN],
+                                "max" to slice.result[HeartRateRecord.BPM_MAX],
+                                "samples" to samples,
+                                "origins" to slice.result.dataOrigins.map { it.packageName }.sorted()
+                            )
+                        )
+                    }
+                }
+                start = end
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Heart rate (1 min) collection failed", e)
+            events += errorEvent(HEART_RATE_MINUTE_TYPE, e, window)
         }
     }
 

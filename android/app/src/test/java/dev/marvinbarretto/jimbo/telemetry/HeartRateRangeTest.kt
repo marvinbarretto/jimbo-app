@@ -25,4 +25,11 @@ class HeartRateRangeTest {
         val (from, to) = heartRateRange(Instant.parse("2026-11-14T12:00:00Z"))
         assertEquals(Duration.ofHours(48), Duration.between(from, to))
     }
+
+    @Test
+    fun theMinuteStreamEndsAtTheLastWholeMinuteWithTheSameLookback() {
+        val (from, to) = heartRateRange(Instant.parse("2026-11-14T08:17:42Z"), HEART_RATE_MINUTE_SLICE)
+        assertEquals(Instant.parse("2026-11-14T08:17:00Z"), to)
+        assertEquals(Duration.ofHours(48), Duration.between(from, to))
+    }
 }
