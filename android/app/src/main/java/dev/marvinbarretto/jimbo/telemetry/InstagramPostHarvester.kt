@@ -78,11 +78,31 @@ internal data class HarvestedPost(
     val contentHash: String,
     /**
      * On-screen rectangle of the node whose description named this post. For a
-     * feed post that is the media block; the screenshot is cropped to it, so
-     * nothing around the post (likes, comments, the next account) is kept.
+     * feed post that is the **header row** (avatar, handle, date: 122 px tall on
+     * the Pixel, measured 15 Dec 2026), not the picture; for a story it is the
+     * story's own node. Never crop a feed post to this: use [mediaBounds].
      */
     val bounds: NodeBounds? = null,
-)
+    /**
+     * Where the picture itself sits, from the media node Instagram labels
+     * "Photo 2 of 12 by <name>, 0 likes, 0 comments" (a sibling after the header,
+     * not a child of it). A feed post's screenshot is cropped to this, so nothing
+     * around it (likes, comments, the next account) is kept. Null when the picture
+     * is not on screen. Until 15 Dec 2026 the crop used [bounds], the header, which
+     * is always under the minimum height, so no feed post was ever imaged.
+     */
+    val mediaBounds: NodeBounds? = null,
+    /** Which page of a carousel is on screen (1-based), from "Photo 2 of 12 by"; null for a single post. */
+    val carouselPage: Int? = null,
+    val carouselPages: Int? = null,
+) {
+    /**
+     * Identity of what the screenshot shows. A carousel is one post but N pictures,
+     * so its page number joins the hash; everything else images under [contentHash].
+     */
+    val imageKey: String
+        get() = if (carouselPage != null) contentHash(contentHash, "page", carouselPage.toString()) else contentHash
+}
 
 // "handle posted a photo in Some Place on 6 days ago" / "handle posted a video 25 May"
 private val FEED_CONTAINER = Regex(
@@ -97,6 +117,12 @@ private val STORY_CONTAINER = Regex("""^([A-Za-z0-9_.]+)'s story, (.+)$""")
 // no date, no content — so it is not harvested (12 Dec 2026: tray avatars became
 // empty rows on the server, and kept the open-story screenshot from firing).
 private val TRAY_POSITION = Regex("""^\d+ of \d+\b""")
+
+// The media block of a feed post: "Photo by Name, 3 likes, 0 comments",
+// "Video by Name, ...", and in a carousel "Photo 2 of 12 by Name, ...". It carries the
+// display name, not the handle, so it is tied to its post by position (the first one
+// after the post's header), the way a caption is.
+private val MEDIA_BLOCK = Regex("""^(?:Photo|Video)(?: (\d+) of (\d+))? by .+""")
 
 /** Instagram's alt text always opens with one of these. Chrome descriptions do not. */
 private val ALT_TEXT_PREFIXES = listOf(
@@ -160,6 +186,19 @@ internal fun harvestPosts(root: NodeView?, expectedPackage: String = INSTAGRAM_P
             continue
         }
 
+        val media = desc?.let { MEDIA_BLOCK.matchEntire(it) }
+        if (media != null) {
+            // The first media block after a feed post's header is that post's picture.
+            // One with no header above it belongs to a post scrolled off the top.
+            val owner = posts.lastOrNull()?.takeIf { it.kind != PostKind.STORY && it.mediaBounds == null }
+            if (owner != null) {
+                owner.mediaBounds = node.bounds
+                owner.carouselPage = media.groupValues[1].toIntOrNull()
+                owner.carouselPages = media.groupValues[2].toIntOrNull()
+            }
+            continue
+        }
+
         if (desc != null && ALT_TEXT_PREFIXES.any { desc.startsWith(it, ignoreCase = true) }) {
             val current = posts.lastOrNull()
             if (current != null && current.altText == null) current.altText = desc else pendingAlt = desc
@@ -206,6 +245,9 @@ private class PostBuilder(
     var captionTruncated: Boolean = false
         private set
     var altText: String? = null
+    var mediaBounds: NodeBounds? = null
+    var carouselPage: Int? = null
+    var carouselPages: Int? = null
 
     fun setCaption(raw: String) {
         val withoutHandle = raw.removePrefix("$handle ").trim()
@@ -226,6 +268,9 @@ private class PostBuilder(
         // and hashing it would make one post look like two.
         contentHash = contentHash(handle, kind.wireValue(), dateLabel),
         bounds = bounds,
+        mediaBounds = mediaBounds,
+        carouselPage = carouselPage,
+        carouselPages = carouselPages,
     )
 }
 

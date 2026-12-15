@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
  * (`takeScreenshotOfWindow`, so a notification sliding over it is not in the
  * image), checks the same post is still on screen afterwards, crops a feed post
  * to its media block, and queues the JPEG with the record. Rules:
- * [chooseScreenshotTarget]; budget: [ScreenshotThrottle], 30 an hour.
+ * [chooseScreenshotTarget]; budget: [ScreenshotThrottle], 100 an hour.
  *
  * WHY METADATA ONLY, MEASURED
  * Captions are a weak lane and the numbers say so. Of the captions Instagram
@@ -105,7 +105,7 @@ class InstagramScreenService : AccessibilityService() {
 
     private val throttle = ScreenshotThrottle()
     private val recentFrames = RecentFrames()
-    /** Text hashes of posts imaged in this service's life, so one post is imaged once. */
+    /** Image keys ([HarvestedPost.imageKey]) imaged in this service's life: one per post, one per carousel page. */
     private val imaged: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
     /** One screenshot in flight at a time; the OS also refuses calls under ~1 s apart. */
     @Volatile private var capturing = false
@@ -205,8 +205,8 @@ class InstagramScreenService : AccessibilityService() {
                 )
             }
 
-            val screenWidth = resources.displayMetrics.widthPixels
-            val target = chooseScreenshotTarget(posts, allowlist, screenWidth) { imaged.contains(it) } ?: return@launch
+            val screen = resources.displayMetrics
+            val target = chooseScreenshotTarget(posts, allowlist, screen.widthPixels, screen.heightPixels) { imaged.contains(it) } ?: return@launch
             if (capturing) return@launch
             if (!throttle.tryAcquire(System.currentTimeMillis())) {
                 ScreenSyncWorker.screenshotDrops.incrementAndGet()
@@ -280,7 +280,7 @@ class InstagramScreenService : AccessibilityService() {
         val again = try { rootInActiveWindow } catch (_: Exception) { null }
         val stillThere = again != null &&
             again.packageName?.toString() == INSTAGRAM_PACKAGE &&
-            harvestPosts(AccessibilityNodeView(again)).any { it.contentHash == target.post.contentHash }
+            harvestPosts(AccessibilityNodeView(again)).any { it.imageKey == target.post.imageKey }
         if (!stillThere) {
             Log.d(TAG, "screenshot discarded: @${target.post.handle} left the screen during capture")
             return false
@@ -311,7 +311,7 @@ class InstagramScreenService : AccessibilityService() {
             }
             storyFrameHash(post, frameHash)
         } else {
-            post.contentHash
+            post.imageKey
         }
 
         val dir = File(filesDir, "screen").apply { mkdirs() }
@@ -327,7 +327,7 @@ class InstagramScreenService : AccessibilityService() {
                 return false
             }
         }
-        imaged.add(post.contentHash)
+        imaged.add(post.imageKey)
         recentFrames.remember(post.handle, frameHash)
         Log.i(TAG, "screenshot @${post.handle} kind=${post.kind.wireValue()} ${image.width}x${image.height} ${file.length() / 1024} KB → $hash")
         ScreenSyncWorker.syncSoon(applicationContext)

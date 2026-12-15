@@ -16,6 +16,7 @@ class ScreenCapturePolicyTest {
 
     private val allowlist = ScreenAllowlist(listOf("SamsBarWatford", "hornswatford"))
     private val screenWidth = 1080
+    private val screenHeight = 2400
     private val nothingImaged: (String) -> Boolean = { false }
 
     private fun post(
@@ -24,7 +25,9 @@ class ScreenCapturePolicyTest {
         caption: String? = null,
         truncated: Boolean = false,
         label: String = "2 hours ago",
-        bounds: NodeBounds? = NodeBounds(0, 400, 1080, 1480),
+        bounds: NodeBounds? = NodeBounds(0, 566, 1080, 688),
+        mediaBounds: NodeBounds? = NodeBounds(0, 688, 1080, 2128),
+        page: Int? = null,
     ) = HarvestedPost(
         handle = handle,
         kind = kind,
@@ -35,6 +38,9 @@ class ScreenCapturePolicyTest {
         postedAtLabel = label,
         contentHash = contentHash(handle, kind.wireValue(), label),
         bounds = bounds,
+        mediaBounds = mediaBounds,
+        carouselPage = page,
+        carouselPages = page?.let { 12 },
     )
 
     @Test
@@ -58,53 +64,81 @@ class ScreenCapturePolicyTest {
     @Test
     fun `screenshots a story only when it is the only post on screen`() {
         val story = post("samsbarwatford", kind = PostKind.STORY, bounds = null)
-        val target = chooseScreenshotTarget(listOf(story), allowlist, screenWidth, nothingImaged)
+        val target = chooseScreenshotTarget(listOf(story), allowlist, screenWidth, screenHeight, nothingImaged)
         assertEquals(story, target?.post)
         assertNull("a story keeps the whole Instagram window", target?.crop)
 
         // The story tray lists several accounts at once: that is the feed, not a story.
         val tray = listOf(story, post("hornswatford", kind = PostKind.STORY, bounds = null))
-        assertNull(chooseScreenshotTarget(tray, allowlist, screenWidth, nothingImaged))
+        assertNull(chooseScreenshotTarget(tray, allowlist, screenWidth, screenHeight, nothingImaged))
     }
 
     @Test
     fun `never screenshots a screen that shows an account off the allowlist`() {
         val venue = post("samsbarwatford")
         val friend = post("a_friend")
-        assertNull(chooseScreenshotTarget(listOf(venue, friend), allowlist, screenWidth, nothingImaged))
-        assertNull(chooseScreenshotTarget(listOf(post("a_friend", kind = PostKind.STORY)), allowlist, screenWidth, nothingImaged))
+        assertNull(chooseScreenshotTarget(listOf(venue, friend), allowlist, screenWidth, screenHeight, nothingImaged))
+        assertNull(chooseScreenshotTarget(listOf(post("a_friend", kind = PostKind.STORY)), allowlist, screenWidth, screenHeight, nothingImaged))
     }
 
     @Test
     fun `screenshots a feed post only when its caption is missing or cut short, cropped to its media`() {
         val full = post("samsbarwatford", caption = "Live music Friday 8pm, free entry")
-        assertNull(chooseScreenshotTarget(listOf(full), allowlist, screenWidth, nothingImaged))
+        assertNull(chooseScreenshotTarget(listOf(full), allowlist, screenWidth, screenHeight, nothingImaged))
 
         val stub = post("samsbarwatford", caption = "Live music Friday", truncated = true)
-        val target = chooseScreenshotTarget(listOf(stub), allowlist, screenWidth, nothingImaged)
+        val target = chooseScreenshotTarget(listOf(stub), allowlist, screenWidth, screenHeight, nothingImaged)
         assertEquals(stub, target?.post)
-        assertEquals(NodeBounds(0, 400, 1080, 1480), target?.crop)
+        assertEquals(NodeBounds(0, 688, 1080, 2128), target?.crop)
     }
 
     @Test
-    fun `skips a feed post whose described node is too small to be the image`() {
-        val header = post("samsbarwatford", bounds = NodeBounds(0, 300, 1080, 420))
-        assertNull(chooseScreenshotTarget(listOf(header), allowlist, screenWidth, nothingImaged))
-        val noBounds = post("samsbarwatford", bounds = null)
-        assertNull(chooseScreenshotTarget(listOf(noBounds), allowlist, screenWidth, nothingImaged))
+    fun `never crops to the header row, which is what failed every feed post before 15 Dec`() {
+        // Measured on the Pixel: the node named "x posted a carousel in ..." is the 122 px header.
+        // With no media block found the post cannot be imaged, and the header is not a stand-in.
+        val headerOnly = post("samsbarwatford", mediaBounds = null)
+        assertNull(chooseScreenshotTarget(listOf(headerOnly), allowlist, screenWidth, screenHeight, nothingImaged))
+    }
+
+    @Test
+    fun `skips a media block that is too small, or too far off screen, to be the whole picture`() {
+        val sliver = post("samsbarwatford", mediaBounds = NodeBounds(0, 688, 1080, 900))
+        assertNull(chooseScreenshotTarget(listOf(sliver), allowlist, screenWidth, screenHeight, nothingImaged))
+        val narrow = post("samsbarwatford", mediaBounds = NodeBounds(0, 688, 400, 2128))
+        assertNull(chooseScreenshotTarget(listOf(narrow), allowlist, screenWidth, screenHeight, nothingImaged))
+        // Half under the bottom of the screen: wait for it to be scrolled into view.
+        val cutOff = post("samsbarwatford", mediaBounds = NodeBounds(0, 1500, 1080, 2940))
+        assertNull(chooseScreenshotTarget(listOf(cutOff), allowlist, screenWidth, screenHeight, nothingImaged))
+        // A little tucked under the top edge is fine.
+        val nearlyAll = post("samsbarwatford", mediaBounds = NodeBounds(0, -100, 1080, 1340))
+        assertEquals(nearlyAll, chooseScreenshotTarget(listOf(nearlyAll), allowlist, screenWidth, screenHeight, nothingImaged)?.post)
+    }
+
+    @Test
+    fun `images every carousel page, even when the caption is complete`() {
+        val page1 = post("gunnersburypark", kind = PostKind.FEED_CAROUSEL, caption = "What's On? December", page = 1)
+        val page2 = post("gunnersburypark", kind = PostKind.FEED_CAROUSEL, caption = "What's On? December", page = 2)
+        val allowed = ScreenAllowlist(listOf("gunnersburypark"))
+        assertNotEquals(page1.imageKey, page2.imageKey)
+        assertEquals(page1.contentHash, page2.contentHash)
+
+        // Page 1 done: page 2 is still offered; page 1 is not offered again.
+        val done = setOf(page1.imageKey)
+        assertEquals(page2, chooseScreenshotTarget(listOf(page2), allowed, screenWidth, screenHeight) { it in done }?.post)
+        assertNull(chooseScreenshotTarget(listOf(page1), allowed, screenWidth, screenHeight) { it in done })
     }
 
     @Test
     fun `skips a feed post already imaged`() {
         val stub = post("samsbarwatford", caption = "Introducing", truncated = true)
-        assertNull(chooseScreenshotTarget(listOf(stub), allowlist, screenWidth) { it == stub.contentHash })
+        assertNull(chooseScreenshotTarget(listOf(stub), allowlist, screenWidth, screenHeight) { it == stub.imageKey })
     }
 
     @Test
     fun `offers a story again after one frame from the same hour was imaged`() {
         // Every frame posted in one hour shares the text hash; the pixels tell them apart.
         val story = post("samsbarwatford", kind = PostKind.STORY, label = "13 hours ago")
-        val target = chooseScreenshotTarget(listOf(story), allowlist, screenWidth) { it == story.contentHash }
+        val target = chooseScreenshotTarget(listOf(story), allowlist, screenWidth, screenHeight) { it == story.contentHash }
         assertEquals(story, target?.post)
     }
 

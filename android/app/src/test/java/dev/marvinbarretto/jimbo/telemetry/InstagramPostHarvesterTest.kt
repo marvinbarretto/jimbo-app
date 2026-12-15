@@ -2,6 +2,7 @@ package dev.marvinbarretto.jimbo.telemetry
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +22,7 @@ class InstagramPostHarvesterTest {
         override val text: String? = null,
         override val contentDescription: String? = null,
         override val isClickable: Boolean = false,
+        override val bounds: NodeBounds? = null,
         private val children: List<NodeView?> = emptyList(),
     ) : NodeView {
         override val childCount: Int get() = children.size
@@ -259,5 +261,79 @@ class InstagramPostHarvesterTest {
         )
 
         assertEquals(emptyList<HarvestedPost>(), harvestPosts(tree))
+    }
+
+    // The shape and bounds of a home-feed post as measured on the Pixel on 15 Dec 2026
+    // (1080x2400): a 122 px header row named "<handle> posted a carousel ...", then, as a
+    // siblings after it, the media block "Photo 2 of 12 by <name>, ..." spanning the picture.
+    // Names and text are invented; the structure and numbers are the real ones.
+    private fun feedPost(media: String, headerBounds: NodeBounds = NodeBounds(0, 566, 1080, 688)) = Node(
+        children = listOf(
+            Node(contentDescription = "gunnersburypark posted a carousel in Gunnersbury Park on 6 days ago", bounds = headerBounds),
+            Node(contentDescription = "User avatars", bounds = NodeBounds(26, 566, 120, 688)),
+            Node(contentDescription = "More actions for this post", className = "android.widget.ImageView"),
+            Node(contentDescription = media, className = "android.widget.FrameLayout", bounds = NodeBounds(0, 688, 1080, 2128)),
+            Node(contentDescription = "Like"),
+            caption("gunnersburypark What's On? December. Films, markets and"),
+        )
+    )
+
+    @Test
+    fun `a feed post's picture bounds come from the media block, not the header`() {
+        val post = harvestPosts(feedPost("Photo 2 of 12 by Gunnersbury Park, 0 likes, 0 comments")).single()
+
+        assertEquals(NodeBounds(0, 566, 1080, 688), post.bounds)
+        assertEquals(NodeBounds(0, 688, 1080, 2128), post.mediaBounds)
+        assertEquals(2, post.carouselPage)
+        assertEquals(12, post.carouselPages)
+    }
+
+    @Test
+    fun `each carousel page images under its own key but the post keeps one identity`() {
+        val page2 = harvestPosts(feedPost("Photo 2 of 12 by Gunnersbury Park, 0 likes, 0 comments")).single()
+        val page3 = harvestPosts(feedPost("Photo 3 of 12 by Gunnersbury Park, 0 likes, 0 comments")).single()
+
+        assertEquals(page2.contentHash, page3.contentHash)
+        assertNotEquals(page2.imageKey, page3.imageKey)
+    }
+
+    @Test
+    fun `a single photo or video has a media block and no page, and images under its content hash`() {
+        for (desc in listOf("Photo by Gunnersbury Park, 4 likes, 0 comments", "Video by Gunnersbury Park, 4 likes, 0 comments")) {
+            val post = harvestPosts(feedPost(desc)).single()
+            assertEquals(NodeBounds(0, 688, 1080, 2128), post.mediaBounds)
+            assertNull(post.carouselPage)
+            assertEquals(post.contentHash, post.imageKey)
+            // The "Photo by X, N likes" attribution is not Instagram's OCR.
+            assertNull(post.altText)
+        }
+    }
+
+    @Test
+    fun `a media block with no header above it belongs to a post scrolled off the top`() {
+        val tree = Node(
+            children = listOf(
+                Node(contentDescription = "Photo 4 of 12 by Gunnersbury Park, 0 likes, 0 comments", bounds = NodeBounds(0, 0, 1080, 900)),
+                Node(contentDescription = "someoneelse posted a photo 1 day ago", bounds = NodeBounds(0, 1500, 1080, 1620)),
+            )
+        )
+
+        val post = harvestPosts(tree).single()
+
+        assertEquals("someoneelse", post.handle)
+        assertNull(post.mediaBounds)
+    }
+
+    @Test
+    fun `a second media block does not replace the first`() {
+        val tree = Node(
+            children = listOf(
+                Node(contentDescription = "gunnersburypark posted a carousel 6 days ago"),
+                Node(contentDescription = "Photo 1 of 12 by Gunnersbury Park, 0 likes, 0 comments", bounds = NodeBounds(0, 688, 1080, 2128)),
+                Node(contentDescription = "Photo 2 of 12 by Gunnersbury Park, 0 likes, 0 comments", bounds = NodeBounds(1080, 688, 2160, 2128)),
+            )
+        )
+
+        assertEquals(1, harvestPosts(tree).single().carouselPage)
     }
 }

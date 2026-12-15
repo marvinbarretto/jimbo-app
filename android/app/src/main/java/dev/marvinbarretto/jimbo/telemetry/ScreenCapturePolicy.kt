@@ -60,16 +60,28 @@ private const val MIN_CROP_HEIGHT_PX = 300
 private const val MIN_CROP_WIDTH_FRACTION = 0.5
 
 /**
+ * How much of the picture must be on screen to image it. A post half scrolled under
+ * the bottom bar would be imaged once, cut off, and then skipped as already done
+ * when the whole picture came into view.
+ */
+private const val MIN_VISIBLE_FRACTION = 0.8
+
+/**
  * Choose the one post on this settled screen to screenshot, or null.
  *
  * - Nothing is imaged if any post on screen is off the allowlist.
  * - A story: only when it is the sole post harvested. In the open story viewer
  *   there is one; the story tray at the top of the feed lists several at once, and
  *   a screenshot of the tray would be the home feed, not the story.
- * - A feed post or reel: only when its caption is missing or cut short by
- *   Instagram (otherwise the text already carries it), cropped to its media block,
- *   and only if that block is plausibly the image.
- * - [alreadyImaged] skips feed posts whose screenshot is queued or sent. Not
+ * - A feed post or reel: when its caption is missing or cut short by Instagram
+ *   (otherwise the text already carries it), or when it is a carousel page (the
+ *   pages carry what the caption does not: a "What's On" carousel's caption is a
+ *   line, its twelve pages are the programme). Cropped to its **media block**
+ *   ([HarvestedPost.mediaBounds]), which must be on screen, mostly visible and
+ *   plausibly the image. The header's bounds are never used: they are 122 px tall,
+ *   which failed the height check for every feed post until 15 Dec 2026.
+ * - [alreadyImaged] skips pictures whose screenshot is queued or sent, by
+ *   [HarvestedPost.imageKey]: one per single post, one per carousel page. Not
  *   stories: a story's text identity is handle + "13 hours ago", which every
  *   frame posted in that hour shares, so checking it imaged one frame and skipped
  *   the rest (12 Dec 2026: Sam's Bar showed 5 frames, 3 were imaged). A story is
@@ -79,6 +91,7 @@ internal fun chooseScreenshotTarget(
     posts: List<HarvestedPost>,
     allowlist: ScreenAllowlist,
     screenWidth: Int,
+    screenHeight: Int,
     alreadyImaged: (String) -> Boolean,
 ): ScreenshotTarget? {
     if (posts.isEmpty()) return null
@@ -89,12 +102,18 @@ internal fun chooseScreenshotTarget(
         return ScreenshotTarget(story, crop = null)
     }
 
-    val candidate = posts.firstOrNull { post ->
-        (post.caption == null || post.captionTruncated) && !alreadyImaged(post.contentHash)
-    } ?: return null
-    val bounds = candidate.bounds ?: return null
-    if (bounds.height < MIN_CROP_HEIGHT_PX || bounds.width < screenWidth * MIN_CROP_WIDTH_FRACTION) return null
-    return ScreenshotTarget(candidate, crop = bounds)
+    for (candidate in posts) {
+        val needsImage = candidate.carouselPage != null || candidate.caption == null || candidate.captionTruncated
+        if (!needsImage || alreadyImaged(candidate.imageKey)) continue
+        val media = candidate.mediaBounds ?: continue
+        if (media.height <= 0 || media.width < screenWidth * MIN_CROP_WIDTH_FRACTION) continue
+        val visibleTop = media.top.coerceAtLeast(0)
+        val visibleBottom = media.bottom.coerceAtMost(screenHeight)
+        val visible = visibleBottom - visibleTop
+        if (visible < MIN_CROP_HEIGHT_PX || visible < media.height * MIN_VISIBLE_FRACTION) continue
+        return ScreenshotTarget(candidate, crop = media)
+    }
+    return null
 }
 
 /**
@@ -112,10 +131,11 @@ internal fun clampCrop(crop: NodeBounds, width: Int, height: Int): NodeBounds? {
 }
 
 /**
- * Screenshots per rolling hour. Each image costs one vision call on the server, so
- * this is the spend ceiling as much as a battery guard. 30 an hour covers a
- * 5-minute scroll past a dozen venue stories with room to spare; overflow is
- * counted ([dropped]) and reported with the next upload, never silent.
+ * Screenshots per rolling hour. Each image costs one vision call on the server
+ * (Haiku, about $0.008), so this is the spend ceiling as much as a battery guard:
+ * 100 an hour is at most about 80p. It was 30, which a carousel of 12 pages and a
+ * handful of stories would have spent in one profile; overflow is counted
+ * ([dropped]) and reported with the next upload, never silent.
  */
 internal class ScreenshotThrottle(
     private val maxPerHour: Int = DEFAULT_SCREENSHOTS_PER_HOUR,
@@ -152,7 +172,7 @@ internal class ScreenshotThrottle(
     fun drainDropped(): Int = dropped.also { dropped = 0 }
 }
 
-internal const val DEFAULT_SCREENSHOTS_PER_HOUR = 30
+internal const val DEFAULT_SCREENSHOTS_PER_HOUR = 100
 
 /**
  * 64-bit average hash of an 8×8 greyscale thumbnail: bit i is 1 when pixel i is
