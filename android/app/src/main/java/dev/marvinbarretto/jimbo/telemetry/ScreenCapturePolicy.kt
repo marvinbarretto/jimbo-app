@@ -93,27 +93,55 @@ internal fun chooseScreenshotTarget(
     screenWidth: Int,
     screenHeight: Int,
     alreadyImaged: (String) -> Boolean,
-): ScreenshotTarget? {
-    if (posts.isEmpty()) return null
-    if (posts.any { !allowlist.allows(it.handle) }) return null
+): ScreenshotTarget? =
+    (decideScreenshot(posts, allowlist, screenWidth, screenHeight, alreadyImaged) as? ScreenshotDecision.Take)?.target
+
+/** The outcome of [decideScreenshot]: a target, or why there is none (logged, never silent). */
+internal sealed interface ScreenshotDecision {
+    data class Take(val target: ScreenshotTarget) : ScreenshotDecision
+    data class Skip(val reason: String) : ScreenshotDecision
+}
+
+/**
+ * [chooseScreenshotTarget] with its reasoning. Until 15 Dec 2026 a refusal left no
+ * log line at all, so a whole scroll of feed posts produced no pictures and nothing
+ * said why.
+ */
+internal fun decideScreenshot(
+    posts: List<HarvestedPost>,
+    allowlist: ScreenAllowlist,
+    screenWidth: Int,
+    screenHeight: Int,
+    alreadyImaged: (String) -> Boolean,
+): ScreenshotDecision {
+    if (posts.isEmpty()) return ScreenshotDecision.Skip("no posts")
+    val offList = posts.count { !allowlist.allows(it.handle) }
+    if (offList > 0) return ScreenshotDecision.Skip("$offList of ${posts.size} posts on screen are off the allowlist")
 
     if (posts.any { it.kind == PostKind.STORY }) {
-        val story = posts.singleOrNull() ?: return null
-        return ScreenshotTarget(story, crop = null)
+        val story = posts.singleOrNull() ?: return ScreenshotDecision.Skip("several stories on screen (the tray, not an open story)")
+        return ScreenshotDecision.Take(ScreenshotTarget(story, crop = null))
     }
 
+    val reasons = mutableListOf<String>()
     for (candidate in posts) {
+        val who = "@${candidate.handle}"
         val needsImage = candidate.carouselPage != null || candidate.caption == null || candidate.captionTruncated
-        if (!needsImage || alreadyImaged(candidate.imageKey)) continue
-        val media = candidate.mediaBounds ?: continue
-        if (media.height <= 0 || media.width < screenWidth * MIN_CROP_WIDTH_FRACTION) continue
+        if (!needsImage) { reasons += "$who has a full caption"; continue }
+        if (alreadyImaged(candidate.imageKey)) { reasons += "$who already imaged"; continue }
+        val media = candidate.mediaBounds
+        if (media == null) { reasons += "$who has no picture on screen"; continue }
+        if (media.height <= 0 || media.width < screenWidth * MIN_CROP_WIDTH_FRACTION) { reasons += "$who picture too small ${media.width}x${media.height}"; continue }
         val visibleTop = media.top.coerceAtLeast(0)
         val visibleBottom = media.bottom.coerceAtMost(screenHeight)
         val visible = visibleBottom - visibleTop
-        if (visible < MIN_CROP_HEIGHT_PX || visible < media.height * MIN_VISIBLE_FRACTION) continue
-        return ScreenshotTarget(candidate, crop = media)
+        if (visible < MIN_CROP_HEIGHT_PX || visible < media.height * MIN_VISIBLE_FRACTION) {
+            reasons += "$who picture only $visible of ${media.height} px on screen"
+            continue
+        }
+        return ScreenshotDecision.Take(ScreenshotTarget(candidate, crop = media))
     }
-    return null
+    return ScreenshotDecision.Skip(reasons.joinToString("; "))
 }
 
 /**

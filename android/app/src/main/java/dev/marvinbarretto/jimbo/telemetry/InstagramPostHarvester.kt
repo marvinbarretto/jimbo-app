@@ -120,9 +120,9 @@ private val TRAY_POSITION = Regex("""^\d+ of \d+\b""")
 
 // The media block of a feed post: "Photo by Name, 3 likes, 0 comments",
 // "Video by Name, ...", and in a carousel "Photo 2 of 12 by Name, ...". It carries the
-// display name, not the handle, so it is tied to its post by position (the first one
+// display name, not the handle (a profile grid tile, "Photo by X at row 1, column 2", is not one), so it is tied to its post by position (the first one
 // after the post's header), the way a caption is.
-private val MEDIA_BLOCK = Regex("""^(?:Photo|Video)(?: (\d+) of (\d+))? by .+""")
+private val MEDIA_BLOCK = Regex("""^(?:Photo|Video)(?: (\d+) of (\d+))? by (?!.* at row \d+, column \d+).+""")
 
 /** Instagram's alt text always opens with one of these. Chrome descriptions do not. */
 private val ALT_TEXT_PREFIXES = listOf(

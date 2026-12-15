@@ -206,7 +206,12 @@ class InstagramScreenService : AccessibilityService() {
             }
 
             val screen = resources.displayMetrics
-            val target = chooseScreenshotTarget(posts, allowlist, screen.widthPixels, screen.heightPixels) { imaged.contains(it) } ?: return@launch
+            val decision = decideScreenshot(posts, allowlist, screen.widthPixels, screen.heightPixels) { imaged.contains(it) }
+            if (decision is ScreenshotDecision.Skip) {
+                Log.d(TAG, "no screenshot: ${decision.reason}")
+                return@launch
+            }
+            val target = (decision as ScreenshotDecision.Take).target
             if (capturing) return@launch
             if (!throttle.tryAcquire(System.currentTimeMillis())) {
                 ScreenSyncWorker.screenshotDrops.incrementAndGet()

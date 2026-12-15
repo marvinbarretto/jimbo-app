@@ -336,4 +336,16 @@ class InstagramPostHarvesterTest {
 
         assertEquals(1, harvestPosts(tree).single().carouselPage)
     }
+
+    @Test
+    fun `a profile grid tile is not a post's media block`() {
+        val tree = Node(
+            children = listOf(
+                Node(contentDescription = "gunnersburypark posted a photo 1 day ago"),
+                Node(contentDescription = "Photo by Gunnersbury Park at row 1, column 2", bounds = NodeBounds(362, 1302, 718, 1777)),
+            )
+        )
+
+        assertNull(harvestPosts(tree).single().mediaBounds)
+    }
 }

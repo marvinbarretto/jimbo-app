@@ -193,4 +193,18 @@ class ScreenCapturePolicyTest {
         assertFalse(frames.isRepeat("samsbarwatford", 0x7FFF_0000_0000L))
         assertFalse(frames.isRepeat("hornswatford", 0x00FFL))
     }
+
+    @Test
+    fun `says why it did not screenshot, so a silent scroll can be explained`() {
+        fun reason(vararg posts: HarvestedPost) =
+            (decideScreenshot(posts.toList(), allowlist, screenWidth, screenHeight, nothingImaged) as ScreenshotDecision.Skip).reason
+
+        assertEquals("1 of 2 posts on screen are off the allowlist", reason(post("samsbarwatford"), post("a_friend")))
+        assertEquals("@samsbarwatford has no picture on screen", reason(post("samsbarwatford", mediaBounds = null)))
+        assertEquals("@samsbarwatford has a full caption", reason(post("samsbarwatford", caption = "Live music Friday 8pm")))
+        assertEquals(
+            "@samsbarwatford picture only 400 of 1440 px on screen",
+            reason(post("samsbarwatford", mediaBounds = NodeBounds(0, 2000, 1080, 3440))),
+        )
+    }
 }
