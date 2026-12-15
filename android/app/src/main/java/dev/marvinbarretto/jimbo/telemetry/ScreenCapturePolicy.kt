@@ -67,6 +67,13 @@ private const val MIN_CROP_WIDTH_FRACTION = 0.5
 private const val MIN_VISIBLE_FRACTION = 0.8
 
 /**
+ * A carousel page mid-swipe is a node sliding sideways (measured 15 Dec: 22 px wide, and
+ * one image kept with the next page half in). A page is still when it spans the screen
+ * from its left edge, give or take this many pixels.
+ */
+private const val SIDE_TOLERANCE_PX = 8
+
+/**
  * Choose the one post on this settled screen to screenshot, or null.
  *
  * - Nothing is imaged if any post on screen is off the allowlist.
@@ -132,6 +139,10 @@ internal fun decideScreenshot(
         val media = candidate.mediaBounds
         if (media == null) { reasons += "$who has no picture on screen"; continue }
         if (media.height <= 0 || media.width < screenWidth * MIN_CROP_WIDTH_FRACTION) { reasons += "$who picture too small ${media.width}x${media.height}"; continue }
+        if (kotlin.math.abs(media.left) > SIDE_TOLERANCE_PX || kotlin.math.abs(media.right - screenWidth) > SIDE_TOLERANCE_PX) {
+            reasons += "$who picture still sliding (${media.left}..${media.right})"
+            continue
+        }
         val visibleTop = media.top.coerceAtLeast(0)
         val visibleBottom = media.bottom.coerceAtMost(screenHeight)
         val visible = visibleBottom - visibleTop

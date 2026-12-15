@@ -207,4 +207,12 @@ class ScreenCapturePolicyTest {
             reason(post("samsbarwatford", mediaBounds = NodeBounds(0, 2000, 1080, 3440))),
         )
     }
+
+    @Test
+    fun `waits for a carousel page to stop sliding`() {
+        val sliding = post("samsbarwatford", page = 3, mediaBounds = NodeBounds(-420, 688, 660, 2128))
+        assertNull(chooseScreenshotTarget(listOf(sliding), allowlist, screenWidth, screenHeight, nothingImaged))
+        val still = post("samsbarwatford", page = 3, mediaBounds = NodeBounds(0, 688, 1080, 2128))
+        assertEquals(still, chooseScreenshotTarget(listOf(still), allowlist, screenWidth, screenHeight, nothingImaged)?.post)
+    }
 }
