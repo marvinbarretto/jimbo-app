@@ -74,17 +74,21 @@ class ScreenCapturePolicyTest {
     }
 
     @Test
-    fun `never screenshots a screen that shows an account off the allowlist`() {
+    fun `crops a listed post beside an unlisted one, and never takes the unlisted one`() {
         val venue = post("samsbarwatford")
         val friend = post("a_friend")
-        assertNull(chooseScreenshotTarget(listOf(venue, friend), allowlist, screenWidth, screenHeight, nothingImaged))
+        assertEquals(venue, chooseScreenshotTarget(listOf(friend, venue), allowlist, screenWidth, screenHeight, nothingImaged)?.post)
+        assertNull(chooseScreenshotTarget(listOf(friend), allowlist, screenWidth, screenHeight, nothingImaged))
+        // A story is the whole window, so a neighbour still blocks it.
+        val story = post("samsbarwatford", kind = PostKind.STORY, bounds = null)
+        assertNull(chooseScreenshotTarget(listOf(story, friend), allowlist, screenWidth, screenHeight, nothingImaged))
         assertNull(chooseScreenshotTarget(listOf(post("a_friend", kind = PostKind.STORY)), allowlist, screenWidth, screenHeight, nothingImaged))
     }
 
     @Test
-    fun `screenshots a feed post only when its caption is missing or cut short, cropped to its media`() {
-        val full = post("samsbarwatford", caption = "Live music Friday 8pm, free entry")
-        assertNull(chooseScreenshotTarget(listOf(full), allowlist, screenWidth, screenHeight, nothingImaged))
+    fun `screenshots a feed post whatever its caption says, cropped to its media`() {
+        val full = post("samsbarwatford", caption = "This weekend!")
+        assertEquals(full, chooseScreenshotTarget(listOf(full), allowlist, screenWidth, screenHeight, nothingImaged)?.post)
 
         val stub = post("samsbarwatford", caption = "Live music Friday", truncated = true)
         val target = chooseScreenshotTarget(listOf(stub), allowlist, screenWidth, screenHeight, nothingImaged)
@@ -109,6 +113,11 @@ class ScreenCapturePolicyTest {
         // Half under the bottom of the screen: wait for it to be scrolled into view.
         val cutOff = post("samsbarwatford", mediaBounds = NodeBounds(0, 1500, 1080, 2940))
         assertNull(chooseScreenshotTarget(listOf(cutOff), allowlist, screenWidth, screenHeight, nothingImaged))
+        // The Prince George, 16 Dec: bounds already clipped to a strip at the screen's foot.
+        val strip = post("samsbarwatford", mediaBounds = NodeBounds(0, 2043, 1080, 2400))
+        assertNull(chooseScreenshotTarget(listOf(strip), allowlist, screenWidth, screenHeight, nothingImaged))
+        val halfClipped = post("samsbarwatford", mediaBounds = NodeBounds(0, 1500, 1080, 2400))
+        assertNull(chooseScreenshotTarget(listOf(halfClipped), allowlist, screenWidth, screenHeight, nothingImaged))
         // A little tucked under the top edge is fine.
         val nearlyAll = post("samsbarwatford", mediaBounds = NodeBounds(0, -100, 1080, 1340))
         assertEquals(nearlyAll, chooseScreenshotTarget(listOf(nearlyAll), allowlist, screenWidth, screenHeight, nothingImaged)?.post)
@@ -199,9 +208,12 @@ class ScreenCapturePolicyTest {
         fun reason(vararg posts: HarvestedPost) =
             (decideScreenshot(posts.toList(), allowlist, screenWidth, screenHeight, nothingImaged) as ScreenshotDecision.Skip).reason
 
-        assertEquals("1 of 2 posts on screen are off the allowlist", reason(post("samsbarwatford"), post("a_friend")))
+        assertEquals("1 of 1 posts on screen are off the allowlist", reason(post("a_friend")))
         assertEquals("@samsbarwatford has no picture on screen", reason(post("samsbarwatford", mediaBounds = null)))
-        assertEquals("@samsbarwatford has a full caption", reason(post("samsbarwatford", caption = "Live music Friday 8pm")))
+        assertEquals(
+            "@samsbarwatford picture cut off 1080x300",
+            reason(post("samsbarwatford", mediaBounds = NodeBounds(0, 1000, 1080, 1300))),
+        )
         assertEquals(
             "@samsbarwatford picture only 400 of 1440 px on screen",
             reason(post("samsbarwatford", mediaBounds = NodeBounds(0, 2000, 1080, 3440))),

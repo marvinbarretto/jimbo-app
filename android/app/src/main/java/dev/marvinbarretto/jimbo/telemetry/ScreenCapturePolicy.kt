@@ -6,11 +6,11 @@ import org.json.JSONObject
  * ScreenCapturePolicy — what the Instagram screen-capture service may keep (LOC-6703).
  *
  * WHY THIS EXISTS
- * Marvin's feed mixes venues with friends. The service may capture only accounts
- * Localshout already knows (a venue, an artist, an organiser, an Instagram source);
- * everything else is never written to the phone's queue, so it can never reach the
- * server. A screenshot is stricter still: it is taken only when every post on screen
- * is allowlisted, so a friend's post can't sit at the edge of a venue's image.
+ * Marvin's feed mixes venues with friends. What is UPLOADED comes only from accounts
+ * Localshout already knows (a venue, an artist, an organiser, an Instagram source):
+ * the server turns it into events with nobody looking. A feed post is cropped to its
+ * own picture, so an unlisted neighbour may be on screen; a story is the whole window,
+ * so it may not. (The debug dump keeps everything, on the phone only: ScreenDebugDump.)
  *
  * CONCEPT MAPPING (JS)
  * Every function here is pure — data in, data out, no Android imports — the same
@@ -76,14 +76,12 @@ private const val SIDE_TOLERANCE_PX = 8
 /**
  * Choose the one post on this settled screen to screenshot, or null.
  *
- * - Nothing is imaged if any post on screen is off the allowlist.
+ * - Only an allowlisted post is imaged; a story only when nothing unlisted is beside it.
  * - A story: only when it is the sole post harvested. In the open story viewer
  *   there is one; the story tray at the top of the feed lists several at once, and
  *   a screenshot of the tray would be the home feed, not the story.
- * - A feed post or reel: when its caption is missing or cut short by Instagram
- *   (otherwise the text already carries it), or when it is a carousel page (the
- *   pages carry what the caption does not: a "What's On" carousel's caption is a
- *   line, its twelve pages are the programme). Cropped to its **media block**
+ * - A feed post or reel: whatever its caption says (a poster captioned "This
+ *   weekend!" says nothing in words). Cropped to its **media block**
  *   ([HarvestedPost.mediaBounds]), which must be on screen, mostly visible and
  *   plausibly the image. The header's bounds are never used: they are 122 px tall,
  *   which failed the height check for every feed post until 15 Dec 2026.
@@ -122,25 +120,37 @@ internal fun decideScreenshot(
     alreadyImaged: (String) -> Boolean,
 ): ScreenshotDecision {
     if (posts.isEmpty()) return ScreenshotDecision.Skip("no posts")
-    val offList = posts.count { !allowlist.allows(it.handle) }
-    if (offList > 0) return ScreenshotDecision.Skip("$offList of ${posts.size} posts on screen are off the allowlist")
+    val allowed = posts.filter { allowlist.allows(it.handle) }
+    val offList = posts.size - allowed.size
+    val offListReason = "$offList of ${posts.size} posts on screen are off the allowlist"
+    if (allowed.isEmpty()) return ScreenshotDecision.Skip(offListReason)
 
+    // A story keeps the whole window, so it stays strict: nothing unlisted alongside it.
+    // A feed post is cropped to its own picture, so an unlisted neighbour is not in the image.
     if (posts.any { it.kind == PostKind.STORY }) {
+        if (offList > 0) return ScreenshotDecision.Skip(offListReason)
         val story = posts.singleOrNull() ?: return ScreenshotDecision.Skip("several stories on screen (the tray, not an open story)")
         return ScreenshotDecision.Take(ScreenshotTarget(story, crop = null))
     }
 
     val reasons = mutableListOf<String>()
-    for (candidate in posts) {
+    for (candidate in allowed) {
         val who = "@${candidate.handle}"
-        val needsImage = candidate.carouselPage != null || candidate.caption == null || candidate.captionTruncated
-        if (!needsImage) { reasons += "$who has a full caption"; continue }
         if (alreadyImaged(candidate.imageKey)) { reasons += "$who already imaged"; continue }
         val media = candidate.mediaBounds
         if (media == null) { reasons += "$who has no picture on screen"; continue }
         if (media.height <= 0 || media.width < screenWidth * MIN_CROP_WIDTH_FRACTION) { reasons += "$who picture too small ${media.width}x${media.height}"; continue }
         if (kotlin.math.abs(media.left) > SIDE_TOLERANCE_PX || kotlin.math.abs(media.right - screenWidth) > SIDE_TOLERANCE_PX) {
             reasons += "$who picture still sliding (${media.left}..${media.right})"
+            continue
+        }
+        // Android reports a part-scrolled picture's bounds already clipped to the screen, so
+        // "how much of it is visible" can't be asked of the bounds alone. No feed picture is
+        // wider than 1.91:1, and one ending at the screen's edge must be at least square.
+        if (media.height < media.width * MIN_PICTURE_ASPECT ||
+            (media.bottom >= screenHeight && media.top >= 0 && media.height < media.width)
+        ) {
+            reasons += "$who picture cut off ${media.width}x${media.height}"
             continue
         }
         val visibleTop = media.top.coerceAtLeast(0)
@@ -212,6 +222,9 @@ internal class ScreenshotThrottle(
 }
 
 internal const val DEFAULT_SCREENSHOTS_PER_HOUR = 100
+
+/** Height over width of the widest picture Instagram shows (1.91:1), with a little slack. */
+private const val MIN_PICTURE_ASPECT = 0.5
 
 /**
  * 64-bit average hash of an 8×8 greyscale thumbnail: bit i is 1 when pixel i is

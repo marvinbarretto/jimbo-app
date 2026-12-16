@@ -12,6 +12,7 @@ import dev.marvinbarretto.jimbo.ScreenAllowlistStore
 import dev.marvinbarretto.jimbo.ScreenAllowlistWorker
 import dev.marvinbarretto.jimbo.ScreenSyncWorker
 import java.io.File
+import org.json.JSONObject
 import java.util.Collections
 import dev.marvinbarretto.jimbo.data.ScreenPostEntity
 import dev.marvinbarretto.jimbo.data.StepsDatabase
@@ -109,6 +110,8 @@ class InstagramScreenService : AccessibilityService() {
     private val imaged: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
     /** One screenshot in flight at a time; the OS also refuses calls under ~1 s apart. */
     @Volatile private var capturing = false
+    /** Size of the debug dump folder; -1 until first counted. */
+    @Volatile private var debugBytes = -1L
 
     private val settleRunnable = Runnable {
         val report = tracker.onSettleDeadline(System.currentTimeMillis()) ?: return@Runnable
@@ -176,51 +179,117 @@ class InstagramScreenService : AccessibilityService() {
                 return@launch
             }
 
+            if (node.packageName != INSTAGRAM_PACKAGE) return@launch
+
             val posts = harvestPosts(node)
-            if (posts.isEmpty()) {
-                Log.d(TAG, "harvest session=${report.sessionId} — no posts on screen")
+            val allowlist = ScreenAllowlistStore.load(applicationContext)
+            // Read before the lane runs: the dump keeps every account, so it is taken from
+            // the same tree but never goes near the upload queue.
+            val frame = debugFrame(node, posts, allowlist, report)
+            val target = harvestForUpload(posts, allowlist, report.sessionId)
+            if (target != null) frame?.put("screenshotDecision", "take @${target.post.handle}")
+
+            if (frame == null && target == null) return@launch
+            val upload = target?.takeIf {
+                throttle.tryAcquire(System.currentTimeMillis()).also { ok ->
+                    if (!ok) {
+                        ScreenSyncWorker.screenshotDrops.incrementAndGet()
+                        Log.w(TAG, "screenshot budget spent ($DEFAULT_SCREENSHOTS_PER_HOUR/h); @${it.handle()} not imaged")
+                    }
+                }
+            }
+            if (root.packageName?.toString() != INSTAGRAM_PACKAGE || capturing) {
+                upload?.let { throttle.refund() }
+                frame?.let { writeFrame(it, null) }
                 return@launch
             }
+            val rootBounds = Rect().also { root.getBoundsInScreen(it) }
+            captureWindow(root.windowId, upload, frame, NodeBounds(rootBounds.left, rootBounds.top, rootBounds.right, rootBounds.bottom))
+        }
+    }
 
-            // The allowlist is the privacy wall: anything off it stops here, before
-            // the database, and is logged only as a count (no friend's handle in logcat).
-            val allowlist = ScreenAllowlistStore.load(applicationContext)
-            val kept = posts.filter { allowlist.allows(it.handle) }
+    private fun ScreenshotTarget.handle() = post.handle
+
+    /**
+     * The upload lane: allowlisted posts into the queue, and the post to screenshot if any.
+     * The allowlist is its privacy wall: anything off it stops here, before the database,
+     * and is logged only as a count (no friend's handle in logcat).
+     */
+    private suspend fun harvestForUpload(posts: List<HarvestedPost>, allowlist: ScreenAllowlist, sessionId: Long): ScreenshotTarget? {
+        if (posts.isEmpty()) {
+            Log.d(TAG, "harvest session=$sessionId — no posts on screen")
+            return null
+        }
+        val kept = posts.filter { allowlist.allows(it.handle) }
+        Log.d(
+            TAG,
+            "harvest session=$sessionId posts=${posts.size} allowlisted=${kept.size} " +
+                "(list of ${allowlist.size})"
+        )
+        if (kept.isEmpty()) return null
+
+        // A story's text row carries nothing (no caption in the viewer, and its
+        // date is relative) unless Instagram gave it alt text; its screenshot
+        // row is the payload. Queuing both left an empty twin per frame.
+        enqueue(kept.filter { it.kind != PostKind.STORY || it.altText != null })
+        kept.forEach { post ->
             Log.d(
                 TAG,
-                "harvest session=${report.sessionId} posts=${posts.size} allowlisted=${kept.size} " +
-                    "(list of ${allowlist.size})"
+                "  post ${post.contentHash} @${post.handle} kind=${post.kind.wireValue()} " +
+                    "when=\"${post.postedAtLabel}\" caption=${captionState(post)}"
             )
-            if (kept.isEmpty()) return@launch
+        }
 
-            // A story's text row carries nothing (no caption in the viewer, and its
-            // date is relative) unless Instagram gave it alt text; its screenshot
-            // row is the payload. Queuing both left an empty twin per frame.
-            enqueue(kept.filter { it.kind != PostKind.STORY || it.altText != null })
-            kept.forEach { post ->
-                Log.d(
-                    TAG,
-                    "  post ${post.contentHash} @${post.handle} kind=${post.kind.wireValue()} " +
-                        "when=\"${post.postedAtLabel}\" caption=${captionState(post)}"
-                )
-            }
+        val screen = resources.displayMetrics
+        val decision = decideScreenshot(posts, allowlist, screen.widthPixels, screen.heightPixels) { imaged.contains(it) }
+        if (decision is ScreenshotDecision.Skip) {
+            Log.d(TAG, "no screenshot: ${decision.reason}")
+            return null
+        }
+        return (decision as ScreenshotDecision.Take).target
+    }
 
-            val screen = resources.displayMetrics
-            val decision = decideScreenshot(posts, allowlist, screen.widthPixels, screen.heightPixels) { imaged.contains(it) }
-            if (decision is ScreenshotDecision.Skip) {
-                Log.d(TAG, "no screenshot: ${decision.reason}")
-                return@launch
+    /** This settle's debug record, or null when the dump is off or the screen is private. */
+    private fun debugFrame(node: NodeView, posts: List<HarvestedPost>, allowlist: ScreenAllowlist, report: SettleReport): JSONObject? {
+        if (!SCREEN_DEBUG_DUMP) return null
+        privateScreenReason(node)?.let {
+            Log.d(TAG, "dump skipped: $it")
+            return null
+        }
+        val screen = resources.displayMetrics
+        val decision = decideScreenshot(posts, allowlist, screen.widthPixels, screen.heightPixels) { imaged.contains(it) }
+        return JSONObject()
+            .put("capturedAt", System.currentTimeMillis())
+            .put("session", report.sessionId)
+            .put("forced", report.forced)
+            .put("screenWidth", screen.widthPixels)
+            .put("screenHeight", screen.heightPixels)
+            .put("screenshotDecision", (decision as? ScreenshotDecision.Skip)?.reason ?: "take")
+            .put("posts", postsToJson(posts, allowlist))
+            .put("nodes", treeToJson(node))
+    }
+
+    /** `<time>.json` and, when there is one, `<time>.jpg` of the whole window. */
+    private fun writeFrame(frame: JSONObject, image: Bitmap?) {
+        try {
+            val dir = File(noBackupFilesDir, "screen-debug").apply { mkdirs() }
+            if (debugBytes < 0) debugBytes = dir.listFiles()?.sumOf { it.length() } ?: 0L
+            if (debugBytes >= SCREEN_DEBUG_MAX_BYTES) {
+                Log.w(TAG, "dump folder is full; pull it and clear it")
+                return
             }
-            val target = (decision as ScreenshotDecision.Take).target
-            if (capturing) return@launch
-            if (!throttle.tryAcquire(System.currentTimeMillis())) {
-                ScreenSyncWorker.screenshotDrops.incrementAndGet()
-                Log.w(TAG, "screenshot budget spent ($DEFAULT_SCREENSHOTS_PER_HOUR/h); @${target.post.handle} not imaged")
-                return@launch
+            val stamp = frame.getLong("capturedAt")
+            if (image != null) {
+                val jpg = File(dir, "$stamp.jpg")
+                jpg.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+                debugBytes += jpg.length()
             }
-            if (root.packageName?.toString() != INSTAGRAM_PACKAGE) return@launch
-            val rootBounds = Rect().also { root.getBoundsInScreen(it) }
-            captureWindow(root.windowId, target, NodeBounds(rootBounds.left, rootBounds.top, rootBounds.right, rootBounds.bottom))
+            val json = File(dir, "$stamp.json")
+            json.writeText(frame.put("image", image != null).toString())
+            debugBytes += json.length()
+            Log.d(TAG, "dump $stamp posts=${frame.getJSONArray("posts").length()} nodes=${frame.getJSONArray("nodes").length()} image=${image != null}")
+        } catch (e: Exception) {
+            Log.w(TAG, "dump not written: ${e.message}")
         }
     }
 
@@ -232,7 +301,7 @@ class InstagramScreenService : AccessibilityService() {
      * are other windows. The callback hands back a GPU-backed buffer; copying it
      * into an ordinary bitmap is what makes it croppable and compressible.
      */
-    private fun captureWindow(windowId: Int, target: ScreenshotTarget, windowBounds: NodeBounds) {
+    private fun captureWindow(windowId: Int, target: ScreenshotTarget?, frame: JSONObject?, windowBounds: NodeBounds) {
         capturing = true
         try {
             takeScreenshotOfWindow(windowId, mainExecutor, object : TakeScreenshotCallback {
@@ -245,15 +314,17 @@ class InstagramScreenService : AccessibilityService() {
                     }
                     if (bitmap == null) {
                         capturing = false
-                        throttle.refund()
+                        target?.let { throttle.refund() }
+                        frame?.let { f -> scope.launch { writeFrame(f.put("captureError", "empty"), null) } }
                         Log.w(TAG, "screenshot came back empty")
                         return
                     }
                     scope.launch {
                         try {
-                            if (!storeScreenshot(bitmap, target, windowBounds)) throttle.refund()
+                            frame?.let { writeFrame(it, bitmap) }
+                            if (target != null && !storeScreenshot(bitmap, target, windowBounds)) throttle.refund()
                         } catch (e: Exception) {
-                            throttle.refund()
+                            target?.let { throttle.refund() }
                             Log.w(TAG, "screenshot not stored: ${e.message}")
                         } finally {
                             bitmap.recycle()
@@ -264,13 +335,15 @@ class InstagramScreenService : AccessibilityService() {
 
                 override fun onFailure(errorCode: Int) {
                     capturing = false
-                    throttle.refund()
+                    target?.let { throttle.refund() }
+                    frame?.let { f -> scope.launch { writeFrame(f.put("captureError", errorCode), null) } }
                     Log.w(TAG, "screenshot refused by the OS (code $errorCode)")
                 }
             })
         } catch (e: Exception) {
             capturing = false
-            throttle.refund()
+            target?.let { throttle.refund() }
+            frame?.let { writeFrame(it.put("captureError", e.message), null) }
             Log.w(TAG, "screenshot call failed: ${e.message}")
         }
     }
@@ -285,9 +358,13 @@ class InstagramScreenService : AccessibilityService() {
         val again = try { rootInActiveWindow } catch (_: Exception) { null }
         val stillThere = again != null &&
             again.packageName?.toString() == INSTAGRAM_PACKAGE &&
-            harvestPosts(AccessibilityNodeView(again)).any { it.imageKey == target.post.imageKey }
+            harvestPosts(AccessibilityNodeView(again)).any {
+                // A feed crop may sit beside an unlisted neighbour, so the picture must not
+                // have moved: a scroll mid-capture would crop someone else's pixels.
+                it.imageKey == target.post.imageKey && (target.crop == null || it.mediaBounds == target.crop)
+            }
         if (!stillThere) {
-            Log.d(TAG, "screenshot discarded: @${target.post.handle} left the screen during capture")
+            Log.d(TAG, "screenshot discarded: @${target.post.handle} moved or left the screen during capture")
             return false
         }
 

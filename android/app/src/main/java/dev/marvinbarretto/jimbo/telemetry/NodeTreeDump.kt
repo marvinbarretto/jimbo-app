@@ -44,6 +44,12 @@ internal interface NodeView {
      * crop (LOC-6703) is the only reader.
      */
     val bounds: NodeBounds? get() = null
+
+    /** A password box. Read only by the debug dump, which skips any screen that has one. */
+    val isPassword: Boolean get() = false
+
+    /** Placeholder text of an input ("Message…"), which is how a DM thread is told apart. */
+    val hint: String? get() = null
 }
 
 /** A node's on-screen rectangle — `android.graphics.Rect` without the Android import. */

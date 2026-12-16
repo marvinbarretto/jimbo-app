@@ -41,6 +41,12 @@ internal class AccessibilityNodeView(
     override val childCount: Int
         get() = node.childCount
 
+    override val isPassword: Boolean
+        get() = node.isPassword
+
+    override val hint: String?
+        get() = node.hintText?.toString()
+
     override val bounds: NodeBounds?
         get() = try {
             val r = android.graphics.Rect()
