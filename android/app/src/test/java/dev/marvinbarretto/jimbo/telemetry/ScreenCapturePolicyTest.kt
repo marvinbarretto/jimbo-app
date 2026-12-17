@@ -52,6 +52,29 @@ class ScreenCapturePolicyTest {
     }
 
     @Test
+    fun `an open allowlist takes any account, even before it has a single handle`() {
+        val open = ScreenAllowlist(emptyList(), open = true)
+        assertTrue(open.allows("some_new_venue"))
+        assertTrue(open.isUsable)
+        assertFalse(open.allows(""))
+    }
+
+    @Test
+    fun `a closed empty list is not usable, so the phone sends nothing before its first fetch`() {
+        assertFalse(ScreenAllowlist.EMPTY.isUsable)
+        assertFalse(ScreenAllowlist(listOf("hornswatford")).allows("some_new_venue"))
+        assertTrue(ScreenAllowlist(listOf("hornswatford")).isUsable)
+    }
+
+    @Test
+    fun `reads the open flag, and is closed when it is missing or the body is broken`() {
+        assertTrue(parseAllowlistOpen("""{"handles":[],"open":true}"""))
+        assertFalse(parseAllowlistOpen("""{"handles":["a"],"open":false}"""))
+        assertFalse(parseAllowlistOpen("""{"handles":["a"]}"""))
+        assertFalse(parseAllowlistOpen("<html>502</html>"))
+    }
+
+    @Test
     fun `parses the endpoint body and refuses a broken one`() {
         assertEquals(
             listOf("hornswatford", "samsbarwatford"),

@@ -72,7 +72,7 @@ class ScreenSyncWorker(
         }
 
         val allowlist = ScreenAllowlistStore.load(applicationContext)
-        if (allowlist.size == 0) {
+        if (!allowlist.isUsable) {
             Log.d(TAG, "no allowlist yet; nothing sent")
             return Result.success()
         }

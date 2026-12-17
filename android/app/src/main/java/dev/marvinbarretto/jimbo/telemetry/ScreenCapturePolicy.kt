@@ -23,13 +23,20 @@ import org.json.JSONObject
  * The handles the phone may capture, lower case. Fetched from Localshout's
  * `GET /api/ingest/screen/allowlist` and held in shared prefs ([ScreenAllowlistStore]).
  * Empty means "capture nothing" — the list fails closed: no list, no capture.
+ *
+ * [open] is the server saying "take every account" (`open` in the endpoint's body, from
+ * `SCREEN_CAPTURE_OPEN`, 17 Dec 2026: the capture account follows no people). It only ever comes from a
+ * fetched answer, so before the first fetch the phone is still closed.
  */
-internal class ScreenAllowlist(handles: Collection<String>) {
+internal class ScreenAllowlist(handles: Collection<String>, val open: Boolean = false) {
     private val handles: Set<String> = handles.map { it.lowercase() }.toSet()
 
     val size: Int get() = handles.size
 
-    fun allows(handle: String): Boolean = handles.contains(handle.lowercase())
+    /** False until a list has been fetched: an empty closed list captures nothing. */
+    val isUsable: Boolean get() = open || handles.isNotEmpty()
+
+    fun allows(handle: String): Boolean = handle.isNotBlank() && (open || handles.contains(handle.lowercase()))
 
     companion object {
         val EMPTY = ScreenAllowlist(emptyList())
@@ -46,6 +53,13 @@ internal fun parseAllowlistBody(body: String): List<String>? = try {
     (0 until array.length()).map { array.getString(it) }.filter { it.isNotBlank() }
 } catch (_: Exception) {
     null
+}
+
+/** Whether the endpoint's body says every account may be captured. False when absent or unreadable. */
+internal fun parseAllowlistOpen(body: String): Boolean = try {
+    JSONObject(body).optBoolean("open", false)
+} catch (_: Exception) {
+    false
 }
 
 /** What the service should screenshot after a settle, if anything. */

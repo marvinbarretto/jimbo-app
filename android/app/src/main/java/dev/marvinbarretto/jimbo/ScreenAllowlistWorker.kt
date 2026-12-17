@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.marvinbarretto.jimbo.telemetry.ScreenAllowlist
 import dev.marvinbarretto.jimbo.telemetry.parseAllowlistBody
+import dev.marvinbarretto.jimbo.telemetry.parseAllowlistOpen
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,15 +32,17 @@ internal object ScreenAllowlistStore {
     private const val PREFS = "screen_allowlist"
     private const val KEY_HANDLES = "handles"
     private const val KEY_FETCHED_AT = "fetched_at"
+    private const val KEY_OPEN = "open"
 
     fun load(context: Context): ScreenAllowlist {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return ScreenAllowlist(prefs.getStringSet(KEY_HANDLES, emptySet()) ?: emptySet())
+        return ScreenAllowlist(prefs.getStringSet(KEY_HANDLES, emptySet()) ?: emptySet(), prefs.getBoolean(KEY_OPEN, false))
     }
 
-    fun save(context: Context, handles: List<String>, nowMs: Long = System.currentTimeMillis()) {
+    fun save(context: Context, handles: List<String>, open: Boolean = false, nowMs: Long = System.currentTimeMillis()) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putStringSet(KEY_HANDLES, handles.map { it.lowercase() }.toSet())
+            .putBoolean(KEY_OPEN, open)
             .putLong(KEY_FETCHED_AT, nowMs)
             .apply()
     }
@@ -72,8 +75,9 @@ class ScreenAllowlistWorker(
             Log.w(TAG, "allowlist body unreadable; keeping the last copy")
             return Result.success()
         }
-        ScreenAllowlistStore.save(applicationContext, handles)
-        Log.i(TAG, "allowlist: ${handles.size} handles")
+        val open = parseAllowlistOpen(body)
+        ScreenAllowlistStore.save(applicationContext, handles, open)
+        Log.i(TAG, "allowlist: ${handles.size} handles, open=$open")
         return Result.success()
     }
 
