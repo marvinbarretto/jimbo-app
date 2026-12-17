@@ -22,7 +22,7 @@ import org.json.JSONObject
  */
 
 /** Turn the dump off here. Debug builds only either way. */
-internal const val SCREEN_DEBUG_DUMP = true
+internal const val SCREEN_DEBUG_DUMP = false
 
 /** Stop writing past this, so a long week of scrolling can't fill the phone. */
 internal const val SCREEN_DEBUG_MAX_BYTES = 2L * 1024 * 1024 * 1024
