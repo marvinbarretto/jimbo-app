@@ -1,5 +1,6 @@
 package dev.marvinbarretto.jimbo.push
 
+import dev.marvinbarretto.jimbo.NotificationChannels
 import dev.marvinbarretto.jimbo.widgets.WidgetLinks
 
 /**
@@ -15,6 +16,7 @@ data class PushPayload(
     val path: String,
     val projectColor: String?,
     val actor: String?,
+    val channel: String,
 ) {
     companion object {
         /** Null for a message with no handle or no title: there is nothing to show. */
@@ -38,6 +40,7 @@ data class PushPayload(
                 path = WidgetLinks.sanitize(data["path"]) ?: WidgetLinks.TODAY,
                 projectColor = field("project_color"),
                 actor = field("actor"),
+                channel = if (field("kind") == "hourly.question") NotificationChannels.BREAK else NotificationChannels.BORIS,
             )
         }
     }

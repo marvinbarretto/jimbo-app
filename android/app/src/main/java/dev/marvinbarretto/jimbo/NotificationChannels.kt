@@ -18,6 +18,7 @@ object NotificationChannels {
     const val SLEEP = "sleep"
     const val JIMBO_PROPOSALS = "jimbo_proposals"
     const val BORIS = "boris"
+    const val BREAK = "break"
 
     fun ensureCreated(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -35,6 +36,12 @@ object NotificationChannels {
                 NotificationChannel(SLEEP, "Sleep question", NotificationManager.IMPORTANCE_DEFAULT),
                 // Walk mode's start/stop controls: silent, they only carry the buttons.
                 NotificationChannel(WALK, "Walk mode", NotificationManager.IMPORTANCE_LOW),
+                // The hourly question (jimbo ADR-0388). High, so it pops over whatever he is doing: it is meant to get
+                // him up, and on the Boris channel it sat in the shade unseen (19 Dec 2026).
+                NotificationChannel(BREAK, "Break", NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 250, 120, 250)
+                },
                 // High importance + vibration: a finished block is meant to be felt, not just seen.
                 NotificationChannel(FOCUS, "Focus", NotificationManager.IMPORTANCE_HIGH).apply {
                     enableVibration(true)

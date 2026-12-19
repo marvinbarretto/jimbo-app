@@ -66,6 +66,12 @@ class JimboMessagingServiceTest {
         assertNotNull(manager.getNotificationChannel("boris"))
     }
 
+    @Test fun `the hourly question pops up on its own channel`() {
+        val n = receive(data + ("kind" to "hourly.question"))
+        assertEquals("break", n.channelId)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel("break").importance)
+    }
+
     @Test fun `is a BigText notification carrying the feature's full name`() {
         val extras = receive(data).extras
         assertEquals(Notification.BigTextStyle::class.java.name, extras.getString(Notification.EXTRA_TEMPLATE))

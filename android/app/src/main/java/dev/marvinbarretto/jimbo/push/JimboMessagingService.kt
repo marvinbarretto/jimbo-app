@@ -24,7 +24,7 @@ import dev.marvinbarretto.jimbo.widgets.WidgetLinks
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 
-/** Shows jimbo-api's data messages on the `boris` channel. */
+/** Shows jimbo-api's data messages on the `boris` channel, the hourly question on `break`. */
 class JimboMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
@@ -55,7 +55,7 @@ class JimboMessagingService : FirebaseMessagingService() {
             putExtra(EXTRA_MESSAGE_ID, messageId)
         }
         val tap = PendingIntent.getActivity(this, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder = NotificationCompat.Builder(this, NotificationChannels.BORIS)
+        val builder = NotificationCompat.Builder(this, payload.channel)
             .setSmallIcon(R.drawable.ic_push)
             .setContentTitle(payload.title)
             .setContentText(payload.text)
