@@ -72,6 +72,28 @@ already allows.
 - No native screens. The WebView shell stays (`mobile-shell.md` owns that).
 - No light theme, no second skin.
 
+## Built on 24 Dec 2026 (jimbo-dashboard #705 and the PR after it)
+
+What the build settled, where it differs from the plan above:
+
+- **A thread is the day story's thread** (`/api/day-story` `threads`: an outcome,
+  what landed on it, what it lacks). Made rows carry no task or feature, so
+  grouping them was not possible; the wall's threads were already the answer.
+- **`/api/made` needed no change.** It takes `from=`, not `since=`, and answers
+  `total`, so Brief's count is one `limit=1` read.
+- **Brief first, and the remembered pane:** a link's `?pane=` wins; else the
+  pane left under 30 minutes ago; else Brief. "Since you last looked" moves on
+  after the same 30 minutes away.
+- **On you** lists Jimbo, the hourly questions, outings to rate and Teach under
+  the Waiting cards; each opens its own page to answer. Only Waiting's cards
+  are answered in place. Teach has no count (its read is 460 KB).
+- **Add** holds log, scan, train and focus, ordered by the hour. No note: the
+  phone has no page that takes one, and where a note should go is undecided.
+  Not ordered by place: the shell does not know where he is.
+- **Native links:** `WidgetLinks.sanitize` already accepted
+  `/m/today?pane=made`; `WidgetLinks.pane(id)` builds one. No widget or push
+  uses it yet.
+
 ## Open when the build starts
 
 - **Which inputs hurt on the go.** Unanswered. The Add sheet's order is a guess

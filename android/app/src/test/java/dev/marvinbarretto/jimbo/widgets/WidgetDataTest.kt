@@ -79,6 +79,9 @@ class WidgetDataTest {
     fun `only shell tab paths are accepted as deep links`() {
         assertEquals("/m/today", WidgetLinks.sanitize(WidgetLinks.TODAY))
         assertEquals("/m/log?focus=composer", WidgetLinks.sanitize(WidgetLinks.LOG_COMPOSER))
+        // A pane of the deck (docs/phone-shell-decks.md): a widget or a push may open one.
+        assertEquals("/m/today?pane=made", WidgetLinks.sanitize(WidgetLinks.pane("made")))
+        assertNull(WidgetLinks.sanitize(WidgetLinks.pane("made');alert(1);('")))
         assertNull(WidgetLinks.sanitize("/m/log');alert(1);('"))
         assertNull(WidgetLinks.sanitize("https://evil.example/m/log"))
         assertNull(WidgetLinks.sanitize(null))

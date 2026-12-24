@@ -105,6 +105,9 @@ object WidgetLinks {
     // The dashboard's /m/log reads `focus=composer` to focus the quick-add input.
     const val LOG_COMPOSER = "/m/log?focus=composer"
 
+    /** A pane of the deck home: brief, fleet, you, out or made (jimbo-dashboard `deck/deck-view.ts`). An unknown name opens Brief. */
+    fun pane(id: String) = "$TODAY?pane=$id"
+
     private val ALLOWED = Regex("/m/[a-z0-9-]+(\\?[a-z0-9=&_-]+)?")
 
     fun sanitize(raw: String?): String? = raw?.takeIf { ALLOWED.matches(it) }
