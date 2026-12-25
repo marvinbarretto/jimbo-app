@@ -112,3 +112,10 @@ Each pane change sends a `page_view` with the pane in its route, so the check
 above can be run again. Two weeks after it ships, read: views of Made and Out
 against 6 and 3 before, and whether On you is opened more than the six
 separate pages were together (55 views in 31 days).
+
+**Start the two weeks from the first full day after the unseen-reloads fix is
+live** (jimbo-dashboard, 25 Dec 2026), not from 24 Dec. Until then a new build
+reloading the app counted as a view: `/m/today` and `/m/today?pane=brief` at
+23:29:33 on 24 Dec were logged six seconds after the app was closed. The
+baselines (6, 3 and 55) were counted the old way, so they may be slightly high
+too. A return to an app left open has never been counted, before or since.
