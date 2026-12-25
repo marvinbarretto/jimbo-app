@@ -69,27 +69,15 @@
              card duplicated /m/today poorly while the context layer is thin.
              HomeActivity stays reachable and returns as launcher when the
              adaptive context card is worth the tap. -->
-        <!-- Share target (share/): Share -> Jimbo on any link. No UI; queues a
-             WorkManager send to /api/door and finishes. Log tag JimboShare. -->
+        <!-- Share target (share/): Share -> Jimbo on any link opens a small sheet with
+             an optional note; Send queues a WorkManager send to /api/door. One entry
+             only (ShareTargetManifestTest). Log tag JimboShare. -->
         <activity
             android:name=".share.ShareActivity"
             android:exported="true"
             android:label="Jimbo"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:taskAffinity="">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity>
-        <activity
-            android:name=".share.ShareNoteActivity"
-            android:exported="true"
-            android:label="Jimbo + note"
             android:theme="@style/ShareSheet"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize"
             android:excludeFromRecents="true"
             android:noHistory="true"
